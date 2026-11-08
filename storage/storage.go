@@ -258,7 +258,7 @@ func (c *Client) ReadFile(ctx context.Context, owner, path string) (*FileReader,
 	}
 	// The link is in the headers; the body of a redirect says nothing more.
 	_ = resp.Body.Close()
-	link, err := c.link(resp, path, true)
+	link, err := c.link(resp, path)
 	if err != nil {
 		return nil, err
 	}
@@ -274,10 +274,11 @@ func (c *Client) ReadFile(ctx context.Context, owner, path string) (*FileReader,
 }
 
 // link reads the address a redirect of the API's leads to, resolved
-// against the base URL. Followed, it must be https, or http when the API
-// itself is reached over http, as on a machine of one's own; it is never
-// quoted in an error, since its query is a credential.
-func (c *Client) link(resp *http.Response, path string, followed bool) (string, error) {
+// against the base URL. It must be https, or http when the API itself is
+// reached over http, as on a machine of one's own, whether it is followed
+// or handed to the caller; it is never quoted in an error, since its query
+// is a credential.
+func (c *Client) link(resp *http.Response, path string) (string, error) {
 	loc := resp.Header.Get("Location")
 	if loc == "" {
 		return "", fmt.Errorf("storage: the API answered %d with no link to %s", resp.StatusCode, path)
@@ -291,7 +292,7 @@ func (c *Client) link(resp *http.Response, path string, followed bool) (string, 
 		return "", fmt.Errorf("storage: the link the API answered for %s is not an address", path)
 	}
 	u = base.ResolveReference(u)
-	if followed && u.Scheme != "https" && (u.Scheme != "http" || base.Scheme != "http") {
+	if u.Scheme != "https" && (u.Scheme != "http" || base.Scheme != "http") {
 		return "", fmt.Errorf("storage: the link the API answered for %s is not an https address", path)
 	}
 	return u.String(), nil
@@ -309,7 +310,9 @@ type DownloadURLOptions struct {
 // in owner's space without a credential, for a browser or another program
 // to read. The link lasts five minutes, except a public file's without
 // Attachment, which does not expire. A path that holds nothing returns
-// ErrNotFound. The link is a credential while it lasts.
+// ErrNotFound. The link is a credential while it lasts. An answer whose
+// link is not an https address, or an http one when the API itself is
+// http, is an error that names no part of the link.
 func (c *Client) GetDownloadURL(ctx context.Context, owner, path string, opts *DownloadURLOptions) (string, error) {
 	p, err := filePath(owner, path)
 	if err != nil {
@@ -328,7 +331,7 @@ func (c *Client) GetDownloadURL(ctx context.Context, owner, path string, opts *D
 	if resp.StatusCode/100 != 3 {
 		return "", fmt.Errorf("storage: the API answered %d with no link to %s", resp.StatusCode, path)
 	}
-	return c.link(resp, path, false)
+	return c.link(resp, path)
 }
 
 // ListFilesParams narrow a listing. A nil *ListFilesParams lists every

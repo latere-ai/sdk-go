@@ -358,3 +358,17 @@ func TestALinkThatIsNotAnAddressIsNotQuoted(t *testing.T) {
 		t.Fatalf("err = %v, want one without the link", err)
 	}
 }
+
+func TestGetDownloadURLRefusesALinkThatIsNotHTTPS(t *testing.T) {
+	for _, loc := range []string{"javascript:alert(1)//SECRETQ", "file:///etc/passwd?X-Amz-Signature=SECRETQ", "ftp://host/obj?X-Amz-Signature=SECRETQ"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(http.StatusFound)
+		}))
+		_, err := newClient(t, srv).GetDownloadURL(context.Background(), storage.Me, "files/a.pdf", nil)
+		srv.Close()
+		if err == nil || strings.Contains(err.Error(), "SECRETQ") || !strings.Contains(err.Error(), "https") {
+			t.Errorf("link %q: err = %v, want a refusal naming no part of the link", loc, err)
+		}
+	}
+}

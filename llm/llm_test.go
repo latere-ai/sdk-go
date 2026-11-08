@@ -4,6 +4,7 @@
 package llm_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -381,5 +382,47 @@ func TestGenerateSendsTextThatIsNotUTF8(t *testing.T) {
 	}
 	if got.Messages[0].Blocks[0].Text != "a�b" {
 		t.Errorf("sent %q", got.Messages[0].Blocks[0].Text)
+	}
+}
+
+// The Config's timeout bounds the whole answer of Generate and CountTokens
+// when ctx has no deadline, not only its first byte: a server that sends
+// the headers and stalls ends the call with a timeout.
+func TestAStalledAnswerEndsAtTheConfigsTimeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write([]byte(`{"id":`)); err != nil {
+			return
+		}
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	cfg, err := latere.NewConfig(latere.WithBaseURL(srv.URL), latere.WithKey("pat_test"), latere.WithTimeout(200*time.Millisecond), latere.WithMaxRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := llm.New(cfg)
+	req := &llm.Request{Model: "a/b", Messages: []llm.Message{llm.UserText("hi")}}
+	for name, call := range map[string]func() error{
+		"Generate":    func() error { _, err := m.Generate(context.Background(), req); return err },
+		"CountTokens": func() error { _, err := m.CountTokens(context.Background(), req); return err },
+	} {
+		done := make(chan error, 1)
+		go func() { done <- call() }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s: %v, want a timeout", name, err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s was still reading a stalled answer 3s after a 200ms timeout", name)
+		}
 	}
 }

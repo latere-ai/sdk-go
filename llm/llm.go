@@ -125,6 +125,8 @@ func (c *Client) Generate(ctx context.Context, req *Request) (*Result, error) {
 	}
 	wire := *req
 	wire.Stream = false
+	ctx, cancel := c.whole(ctx)
+	defer cancel()
 	resp, err := c.cfg.Open(ctx, c.request(generatePath, &wire, latere.RetryNever))
 	if err != nil {
 		return nil, err
@@ -158,6 +160,8 @@ func (c *Client) CountTokens(ctx context.Context, req *Request) (*TokenCount, er
 	}
 	wire := *req
 	wire.Stream = false
+	ctx, cancel := c.whole(ctx)
+	defer cancel()
 	resp, err := c.cfg.Open(ctx, c.request(countTokensPath, &wire, latere.RetryAlways))
 	if err != nil {
 		return nil, err
@@ -322,6 +326,16 @@ func parseLoss(h http.Header) []string {
 		return nil
 	}
 	return strings.Split(v, ",")
+}
+
+// whole bounds ctx by the Config's timeout when ctx has no deadline, so
+// that the whole of an answer read through Open, not only its first byte,
+// arrives within it, as the docs of Generate and CountTokens say.
+func (c *Client) whole(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, has := ctx.Deadline(); has || c.cfg.Timeout() <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, c.cfg.Timeout())
 }
 
 // causeOr returns why ctx ended, when it has, and err otherwise, so a read

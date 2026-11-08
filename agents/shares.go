@@ -26,6 +26,10 @@ const sharesPath = "/v1/shares"
 // empty.
 var errNoToken = errors.New("agents: the share's token is empty")
 
+// secretToken names a share's token, as its path holds it, as a secret no
+// error may quote: whoever holds the token reads the conversation.
+func secretToken(token string) []string { return []string{url.PathEscape(token)} }
+
 // sharePath is the path of a share's read, or of a route under it.
 func sharePath(token, rest string) string {
 	return sharesPath + "/" + url.PathEscape(token) + rest
@@ -117,7 +121,7 @@ func (c *Client) GetSharedPage(ctx context.Context, token string, params *Shared
 		q.Set("cursor", params.Cursor)
 	}
 	var out SharedPage
-	if err := c.cfg.Do(ctx, &latere.Request{Method: http.MethodGet, Path: sharePath(token, ""), Query: q}, &out); err != nil {
+	if err := c.cfg.Do(ctx, &latere.Request{Method: http.MethodGet, Path: sharePath(token, ""), SecretPath: secretToken(token), Query: q}, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -162,7 +166,7 @@ func (c *Client) ReadSharedBlob(ctx context.Context, token, digest string) (*Fil
 	if algorithm, sum, ok := strings.Cut(digest, ":"); !ok || algorithm == "" || sum == "" {
 		return nil, fmt.Errorf("agents: ReadSharedBlob: %q is not a digest, such as a KeptFile's Blob", digest)
 	}
-	resp, err := c.cfg.Open(ctx, &latere.Request{Method: http.MethodGet, Path: sharePath(token, "/blobs/"+url.PathEscape(digest)), Header: acceptAny()}) //nolint:bodyclose // the body belongs to the reader returned, which the caller closes
+	resp, err := c.cfg.Open(ctx, &latere.Request{Method: http.MethodGet, Path: sharePath(token, "/blobs/"+url.PathEscape(digest)), SecretPath: secretToken(token), Header: acceptAny()}) //nolint:bodyclose // the body belongs to the reader returned, which the caller closes
 	if err != nil {
 		return nil, err
 	}

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +133,27 @@ func TestReadSharedBlob(t *testing.T) {
 	for _, bad := range []struct{ token, digest string }{{"", digest}, {"tok_1", ".."}, {"tok_1", "sha256:"}} {
 		if _, err := c.ReadSharedBlob(t.Context(), bad.token, bad.digest); err == nil || errors.Is(err, latere.ErrNotFound) {
 			t.Errorf("ReadSharedBlob(%q, %q) = %v; want a refusal before any request", bad.token, bad.digest, err)
+		}
+	}
+}
+
+// A share link's token reads the conversation, so a failed read names it
+// as {token}, the address a transport error quotes included.
+func TestASharedReadErrorNeverNamesTheToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	base := srv.URL
+	srv.Close() // nothing listens: every call fails on the network
+	cfg, err := latere.NewConfig(latere.WithBaseURL(base), latere.WithoutCredentials(), latere.WithMaxRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "shr_SECRETTOKEN123"
+	ag := agents.New(cfg)
+	_, pageErr := ag.GetSharedPage(t.Context(), token, nil)
+	_, blobErr := ag.ReadSharedBlob(t.Context(), token, "sha256:"+strings.Repeat("ab", 32))
+	for name, err := range map[string]error{"GetSharedPage": pageErr, "ReadSharedBlob": blobErr} {
+		if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "{token}") {
+			t.Errorf("%s: err = %v, want one that names the token as {token}", name, err)
 		}
 	}
 }

@@ -303,6 +303,18 @@ func WithHooks(h Hooks) Option {
 	}
 }
 
+// Timeout returns how long a call and its retries may take when the call's
+// context has no deadline: DefaultTimeout unless WithTimeout changed it,
+// and zero when WithTimeout turned the bound off. A package that reads a
+// whole answer through Open, whose bound ends at the first answer, bounds
+// the read with it as Do does.
+func (c *Config) Timeout() time.Duration {
+	if c == nil {
+		return 0
+	}
+	return c.timeout
+}
+
 // BaseURL returns the address requests are sent to; empty for a Config not
 // built with NewConfig.
 func (c *Config) BaseURL() string {

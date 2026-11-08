@@ -811,3 +811,17 @@ func TestRequestBodyWithTextThatIsNotUTF8(t *testing.T) {
 		t.Errorf("sent %q, want %q", body, want)
 	}
 }
+func TestTimeoutReportsTheBoundOfACall(t *testing.T) {
+	def, err := NewConfig(WithKey("pat_x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := NewConfig(WithKey("pat_x"), WithTimeout(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var none *Config
+	if def.Timeout() != DefaultTimeout || off.Timeout() != 0 || none.Timeout() != 0 {
+		t.Errorf("Timeout = %v, %v, %v; want %v, 0, 0", def.Timeout(), off.Timeout(), none.Timeout(), DefaultTimeout)
+	}
+}

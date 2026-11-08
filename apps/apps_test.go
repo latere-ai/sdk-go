@@ -464,3 +464,16 @@ func TestARenameIsSentOnceAndOtherChangesAreRetried(t *testing.T) {
 		t.Errorf("a change of the name sent %d requests, want 3", n)
 	}
 }
+
+func TestRevokeAccessRefusesTheNameOfAnotherRoute(t *testing.T) {
+	c, f := newFake(t, 0, map[string]http.HandlerFunc{})
+	for _, id := range []string{"password", "invites"} {
+		err := c.RevokeAccess(t.Context(), "a1", id)
+		if err == nil || !strings.Contains(err.Error(), "another route") {
+			t.Errorf("RevokeAccess(%q) = %v, want a refusal", id, err)
+		}
+	}
+	if n := len(f.record()); n != 0 {
+		t.Errorf("%d requests were sent, want none", n)
+	}
+}

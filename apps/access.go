@@ -8,8 +8,10 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +23,10 @@ const accessBase = "/v1/account/apps"
 
 // errNoAppID is returned before any request when an app's ID is empty.
 var errNoAppID = errors.New("apps: the app's id is empty")
+
+// accessRoutes are the fixed segments under an app's access path; an access
+// id that equals one would address that route.
+var accessRoutes = []string{"invites", "password"}
 
 // accessPath is the path of an app's access, or of one part of it.
 func accessPath(appID string, rest ...string) string {
@@ -235,13 +241,18 @@ func (c *Client) Invite(ctx context.Context, appID string, params *InviteParams)
 }
 
 // RevokeAccess takes away the access of the person whose invite accessID
-// names, a Person.ID, from the app appID names.
+// names, a Person.ID, from the app appID names. An accessID that is the
+// name of another route under the app's access, "invites" or "password", is
+// refused before anything is sent.
 func (c *Client) RevokeAccess(ctx context.Context, appID, accessID string) error {
 	if appID == "" {
 		return errNoAppID
 	}
 	if accessID == "" {
 		return errors.New("apps: the access id is empty")
+	}
+	if slices.Contains(accessRoutes, accessID) {
+		return fmt.Errorf("apps: the access id %q names another route, not a person's access", accessID)
 	}
 	return c.cfg.Do(ctx, &latere.Request{Method: http.MethodDelete, Path: accessPath(appID, accessID)}, nil)
 }

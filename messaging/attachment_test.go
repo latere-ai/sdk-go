@@ -212,3 +212,21 @@ func TestPayloadAttachments(t *testing.T) {
 // info, then AES-256-GCM with the last-chunk nonce and the version byte
 // as additional data.
 const attachmentVector = "018299b32aee517f7ba30761a89720927c30dca8d394aa"
+
+type countingWriter struct{ n int64 }
+
+func (c *countingWriter) Write(p []byte) (int, error) { c.n += int64(len(p)); return len(p), nil }
+
+func TestOpenAttachmentStopsAtTheDeclaredSize(t *testing.T) {
+	plain := randomBytes(t, 4*ChunkBytes)
+	a, sealed := sealFile(t, plain)
+	a.Size = 10
+	a.Blob = attachment.Digest(plain[:10])
+	var dst countingWriter
+	if err := OpenAttachment(&dst, bytes.NewReader(sealed), a); err == nil {
+		t.Fatal("opened a stream longer than the attachment's size")
+	}
+	if dst.n > a.Size {
+		t.Fatalf("wrote %d bytes to dst for an attachment of %d bytes", dst.n, a.Size)
+	}
+}

@@ -65,14 +65,16 @@ func SealAttachment(dst io.Writer, src io.Reader) (*Attachment, error) {
 
 // OpenAttachment decrypts the ciphertext src holds into dst, writing each
 // chunk as it authenticates, and checks at the end that the file is the
-// attachment's size and digest. On an error, dst holds a prefix the
+// attachment's size and digest. It reads and writes no more than the
+// attachment's Size: a stream that passes it is refused before the chunk
+// that passes it is written. On an error, dst holds a prefix the
 // caller discards: write to a temporary file and keep it only when the
 // error is nil.
 func OpenAttachment(dst io.Writer, src io.Reader, a *Attachment) error {
 	if err := a.validate(); err != nil {
 		return err
 	}
-	n, h, err := openStream(dst, src, a.Key, attachmentInfo, MaxAttachmentBytes)
+	n, h, err := openStream(dst, src, a.Key, attachmentInfo, a.Size)
 	if err != nil {
 		return err
 	}

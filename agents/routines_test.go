@@ -592,6 +592,43 @@ func TestAChangeKeepsWhatTheRoutineDoesNotOwn(t *testing.T) {
 	}
 }
 
+// A change that names neither the instruction nor how the routine starts
+// writes back the message another client stored, a real placeholder in it
+// kept, not turned into literal text.
+func TestAChangeOfAnotherFieldKeepsAPlaceholderStoredElsewhere(t *testing.T) {
+	tp, c := newTopos(t)
+	r := create(t, c, weekly(), "k")
+	tp.edit(r.Name, func(spec, meta map[string]any) {
+		session := spec["session"].(map[string]any)
+		session["message"] = "Greet {{trigger.name}} and summarize the news."
+		session["title"] = "Run for {{trigger.name}}"
+	})
+	paused := true
+	got, err := c.ChangeRoutine(t.Context(), chat, r.Name, &agents.ChangeRoutineParams{Paused: &paused})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := tp.manifest(r.Name)["spec"].(map[string]any)["session"].(map[string]any)
+	if session["message"] != "Greet {{trigger.name}} and summarize the news." {
+		t.Errorf("the message is now %q", session["message"])
+	}
+	if session["title"] != "Run for {{trigger.name}}" {
+		t.Errorf("the session title is now %q", session["title"])
+	}
+	if got.Instruction != "Greet {{trigger.name}} and summarize the news." {
+		t.Errorf("the instruction reads %q", got.Instruction)
+	}
+	// Naming the instruction writes it as literal text.
+	text := "Count {{new}} sign-ups."
+	if _, err := c.ChangeRoutine(t.Context(), chat, r.Name, &agents.ChangeRoutineParams{Instruction: &text}); err != nil {
+		t.Fatal(err)
+	}
+	session = tp.manifest(r.Name)["spec"].(map[string]any)["session"].(map[string]any)
+	if session["message"] != `Count \{{new}} sign-ups.` {
+		t.Errorf("a named instruction was written as %q", session["message"])
+	}
+}
+
 // A trigger that is not a routine of the agent is not changed, deleted or
 // run, even under a routine's name, and a name of another shape never
 // reaches the API.

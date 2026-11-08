@@ -160,7 +160,8 @@ func (r *Routine) RawJSON() jsontext.Value { return r.raw }
 // written under: RoutinePrefix and the first 20 hexadecimal digits of the
 // key's SHA-256. The same key always names the same trigger, so a create
 // sent again with its key replaces the routine it made rather than making
-// a second.
+// a second, also when the create names other fields: the routine then
+// holds the new ones.
 func RoutineName(key string) string { return routine.Name(key) }
 
 // RoutineOf reads t as a routine of agent, and reports false when it is
@@ -468,7 +469,8 @@ type CreateRoutineParams struct {
 	PerWeekMicroUSD int64
 	// IdempotencyKey names the routine's trigger, RoutineName of it, so a
 	// create sent again with the same key replaces the routine it made
-	// instead of making a second; one is generated when it is empty.
+	// instead of making a second, also with other fields, which then
+	// replace the first routine's; one is generated when it is empty.
 	IdempotencyKey string
 }
 

@@ -220,7 +220,8 @@ type Fields struct {
 // Name returns the name of the trigger a routine made with key is written
 // under: Prefix and the first 20 hexadecimal digits of the key's SHA-256.
 // The same key always names the same trigger, so a create sent again with
-// its key replaces the routine it made rather than making a second.
+// its key replaces the routine it made rather than making a second, also
+// when the create names other fields: the routine then holds the new ones.
 func Name(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return Prefix + hex.EncodeToString(sum[:])[:nameHex]
@@ -630,6 +631,26 @@ func writeModel(session map[string]any, model *string) error {
 	return nil
 }
 
+// keepsStored reports whether stored, a trigger's session message, is the
+// message of the instruction text with suffix after it: the message Read
+// turns into text.
+func keepsStored(stored any, text, suffix string) bool {
+	message, ok := stored.(string)
+	if !ok || !strings.HasSuffix(message, suffix) {
+		return false
+	}
+	return unescapeTemplate(strings.TrimSuffix(message, suffix)) == text
+}
+
+// titleRead returns the title Read gives a trigger with the display name
+// and the session title: the display name, else the title as text.
+func titleRead(displayName, title string) string {
+	if displayName != "" {
+		return displayName
+	}
+	return unescapeTemplate(title)
+}
+
 // Manifest returns the trigger manifest of the routine of agent named name,
 // the agent by its name, which the API reads in the context of whoever
 // applies it. It writes f over stored, the trigger's JSON as the API
@@ -661,6 +682,7 @@ func Manifest(agent, name string, stored jsontext.Value, f Fields) (jsontext.Val
 		return nil, err
 	}
 	labels[Label] = agent
+	storedDisplay, _ := meta["displayName"].(string)
 	meta["name"], meta["displayName"] = name, f.Title
 	spec, err := member(m, "spec")
 	if err != nil {
@@ -672,7 +694,15 @@ func Manifest(agent, name string, stored jsontext.Value, f Fields) (jsontext.Val
 	}
 	// The instruction is literal; what arrives is read through the words a
 	// routine that starts from a link or an email adds after it.
-	session["message"], session["title"] = escapeTemplate(f.Instruction)+suffixOf(f.Starts), escapeTemplate(f.Title)
+	// An instruction or a title f leaves as Read hands it back stays as
+	// stored, so a placeholder another client wrote is not turned into
+	// literal text.
+	if !keepsStored(session["message"], f.Instruction, suffixOf(f.Starts)) {
+		session["message"] = escapeTemplate(f.Instruction) + suffixOf(f.Starts)
+	}
+	if storedTitle, _ := session["title"].(string); storedTitle == "" || f.Title != titleRead(storedDisplay, storedTitle) {
+		session["title"] = escapeTemplate(f.Title)
+	}
 	if err := writeModel(session, f.Model); err != nil {
 		return nil, err
 	}

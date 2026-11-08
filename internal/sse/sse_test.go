@@ -137,3 +137,14 @@ func TestReaderFollowsTheStandardsLineEndsAndBOM(t *testing.T) {
 		t.Fatalf("after the frame: %v, want io.EOF", err)
 	}
 }
+
+func TestAnEventWithAnIDAndNoDataIsNotReturnedButItsIDIsKept(t *testing.T) {
+	rd := NewReader(strings.NewReader("id: 7\n\ndata: x\n\n"))
+	f, err := rd.Next()
+	if err != nil || string(f.Data) != "x" || f.ID != "" {
+		t.Fatalf("frame = %+v, %v; want the data frame only", f, err)
+	}
+	if rd.LastID() != "7" {
+		t.Fatalf("LastID = %q, want 7", rd.LastID())
+	}
+}

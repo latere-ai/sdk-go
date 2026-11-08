@@ -97,6 +97,11 @@ func (c *Config) readFrames(resp *http.Response, done func(Frame) bool, yield fu
 	r := sse.NewReader(resp.Body)
 	for {
 		f, err := r.Next()
+		// An event with an id and no data is not returned, but the stream
+		// resumes after its id.
+		if r.LastID() != "" {
+			lastID = r.LastID()
+		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF

@@ -34,8 +34,10 @@ const MaxLine = 16 << 20
 // A Reader reads frames from a stream.
 type Reader struct {
 	s *bufio.Scanner
-	// heard reports that the stream sent at least one line.
+	// heard reports that the stream sent a frame, an id or a comment.
 	heard bool
+	// lastID is the last id field the stream sent, kept across frames.
+	lastID string
 	// first is true until the first line is read; a byte order mark at the
 	// start of the stream is dropped.
 	first bool
@@ -76,12 +78,20 @@ func NewReader(r io.Reader) *Reader {
 	return &Reader{s: s, first: true}
 }
 
-// Heard reports whether the stream has sent anything yet: a frame, a
-// comment such as a keepalive, or a blank line. A server that sends a
-// keepalive is serving the stream even when it has no event to send.
+// Heard reports whether the stream has sent anything of an event stream
+// yet: a frame, an id, or a comment such as a keepalive. A server that
+// sends a keepalive is serving the stream even when it has no event to
+// send; lines that are none of these, such as an HTML page's, do not count.
 func (r *Reader) Heard() bool { return r.heard }
 
-// Next returns the next frame that carries data or an id. It returns
+// LastID returns the last id the stream sent, including one on an event
+// that carried no data and so was not returned by Next. A stream that drops
+// resumes after it.
+func (r *Reader) LastID() string { return r.lastID }
+
+// Next returns the next frame that carries data; an event with an id and
+// no data is not returned, as the standard says, but its id is kept for
+// LastID. It returns
 // io.EOF when the stream ends cleanly between frames, io.ErrUnexpectedEOF
 // when it ends inside one, and the read's error otherwise. Comments and
 // fields other than id, event and data are skipped.
@@ -100,7 +110,7 @@ func (r *Reader) Next() (Frame, error) {
 			r.first = false
 		}
 		if line == "" {
-			if hasData || f.ID != "" {
+			if hasData {
 				f.Data = data.Bytes()
 				return f, nil
 			}
@@ -118,6 +128,7 @@ func (r *Reader) Next() (Frame, error) {
 		switch field {
 		case "id":
 			f.ID = value
+			r.lastID = value
 		case "event":
 			f.Event = value
 		case "data":
@@ -134,7 +145,7 @@ func (r *Reader) Next() (Frame, error) {
 	if err := r.s.Err(); err != nil {
 		return Frame{}, err
 	}
-	if started && (hasData || f.ID != "") {
+	if started && hasData {
 		return Frame{}, io.ErrUnexpectedEOF
 	}
 	return Frame{}, io.EOF

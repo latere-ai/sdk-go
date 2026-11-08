@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -391,5 +392,40 @@ func TestStreamEndsOnAnOversizedEvent(t *testing.T) {
 	}
 	if !errors.Is(last, bufio.ErrTooLong) || connects.Load() != 1 {
 		t.Errorf("an event past the bound: %v after %d connections, want ErrTooLong after 1", last, connects.Load())
+	}
+}
+
+func TestStreamResumesFromTheIDOfAnEventWithNoData(t *testing.T) {
+	var resumes []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		resumes = append(resumes, r.Header.Get("Last-Event-ID"))
+		n := len(resumes)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			fmt.Fprint(w, "id: 1\ndata: {}\n\nid: 2\n\n")
+			return
+		}
+		fmt.Fprint(w, "id: 3\nevent: end\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	c, _ := testConfig(t, srv)
+	var got []string
+	for f, err := range c.Stream(t.Context(), &Request{Method: http.MethodGet, Path: "/v1/stream"}, func(f Frame) bool { return f.Event == "end" }) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(f.Data) == 0 {
+			t.Errorf("an empty event was yielded: %+v", f)
+		}
+		got = append(got, f.ID)
+	}
+	if strings.Join(got, ",") != "1,3" {
+		t.Errorf("frames %v, want 1,3", got)
+	}
+	if strings.Join(resumes, ",") != ",2" {
+		t.Errorf("connections resumed after %q, want the empty event's id", resumes)
 	}
 }

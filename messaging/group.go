@@ -40,8 +40,13 @@ func Config() mls.Config {
 
 // Config is the configuration of a conversation's group for a device or
 // the service that checks with the policy: Config, with every proposal
-// that arrives checked by CheckProposal, so none is pending that a
-// commit carrying it would break a rule with.
+// that arrives checked by CheckProposal. CheckProposal checks who
+// proposes and what kind of proposal it is; the rules about the state a
+// commit leaves are checked by CheckCommit. A proposal that changes the
+// group context extensions is checked only for its proposer, its kind and
+// that it keeps the other extensions, so one whose state lists someone who
+// is not in the group, or a level with no Latere member, stays pending
+// though every commit carrying it is refused.
 func (p *Policy) Config() mls.Config {
 	c := Config()
 	c.AcceptProposal = func(g mls.GroupState, pr mls.Proposal) error { return checkProposal(g, pr, p) }

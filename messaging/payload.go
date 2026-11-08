@@ -71,8 +71,9 @@ type Payload struct {
 
 // payloadEncoding is the one encoding of a payload. Every device writes
 // and checks the same bytes, so the HTML-unsafe characters stay escaped,
-// and the text a person typed is written even when it holds bytes that
-// are not UTF-8.
+// and a string that holds bytes that are not UTF-8 is written with each
+// such byte replaced by U+FFFD, so a receiver reads that text, not the
+// bytes that were typed.
 var payloadEncoding = json.JoinOptions(
 	json.Deterministic(true),
 	jsontext.EscapeForHTML(true),

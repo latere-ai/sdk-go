@@ -4,10 +4,12 @@
 package sse
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestReaderReadsFrames(t *testing.T) {
@@ -74,5 +76,64 @@ func TestReaderHearsAKeepalive(t *testing.T) {
 	}
 	if !quiet.Heard() {
 		t.Error("a keepalive was not heard")
+	}
+}
+
+// repeatReader yields line n times.
+type repeatReader struct {
+	line string
+	n    int
+	off  int
+}
+
+func (r *repeatReader) Read(p []byte) (int, error) {
+	if r.n == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.line[r.off:])
+	r.off += n
+	if r.off == len(r.line) {
+		r.off = 0
+		r.n--
+	}
+	return n, nil
+}
+
+func TestAnEventOverTheLimitEndsTheStream(t *testing.T) {
+	line := "data: " + strings.Repeat("x", 1000) + "\n"
+	rd := NewReader(io.MultiReader(&repeatReader{line: line, n: 40000}, strings.NewReader("\n")))
+	f, err := rd.Next()
+	if !errors.Is(err, bufio.ErrTooLong) {
+		t.Fatalf("a %d byte event was accepted (err=%v); want bufio.ErrTooLong past MaxLine=%d", len(f.Data), err, MaxLine)
+	}
+}
+
+func TestAnEventUnderTheLimitIsRead(t *testing.T) {
+	line := "data: " + strings.Repeat("x", 1000) + "\n"
+	rd := NewReader(io.MultiReader(&repeatReader{line: line, n: 100}, strings.NewReader("\n")))
+	f, err := rd.Next()
+	if err != nil || len(f.Data) != 100*1000+99 {
+		t.Fatalf("got %d bytes, err %v", len(f.Data), err)
+	}
+}
+
+func TestReaderFollowsTheStandardsLineEndsAndBOM(t *testing.T) {
+	in := "\xef\xbb\xbfid: 1\rdata: a\r\ndata: b\r\rdata: c\n\n"
+	rd := NewReader(strings.NewReader(in))
+	f, err := rd.Next()
+	if err != nil || f.ID != "1" || string(f.Data) != "a\nb" {
+		t.Fatalf("first frame = %+v, %v", f, err)
+	}
+	f, err = rd.Next()
+	if err != nil || string(f.Data) != "c" {
+		t.Fatalf("second frame = %+v, %v", f, err)
+	}
+	// A CR at the end of a read waits for an LF that may follow.
+	rd = NewReader(iotest.OneByteReader(strings.NewReader("data: x\r\n\r\n")))
+	if f, err = rd.Next(); err != nil || string(f.Data) != "x" {
+		t.Fatalf("one-byte reads: %+v, %v", f, err)
+	}
+	if _, err = rd.Next(); err != io.EOF {
+		t.Fatalf("after the frame: %v, want io.EOF", err)
 	}
 }

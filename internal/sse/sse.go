@@ -24,10 +24,11 @@ type Frame struct {
 	Data []byte
 }
 
-// MaxLine bounds one line of the stream; a longer line ends the read with
-// bufio.ErrTooLong. An event's JSON is one line, and the API takes request
-// bodies of at most 8 MiB, so twice that leaves room for what the server
-// adds to an event. The buffer grows to it only for a line that needs it.
+// MaxLine bounds one line of the stream and the data of one event (all its
+// data lines together); past either, the read ends with bufio.ErrTooLong.
+// An event's JSON is one line, and the API takes request bodies of at most
+// 8 MiB, so twice that leaves room for what the server adds to an event.
+// The line buffer grows to it only for a line that needs it.
 const MaxLine = 16 << 20
 
 // A Reader reads frames from a stream.
@@ -35,13 +36,44 @@ type Reader struct {
 	s *bufio.Scanner
 	// heard reports that the stream sent at least one line.
 	heard bool
+	// first is true until the first line is read; a byte order mark at the
+	// start of the stream is dropped.
+	first bool
+}
+
+// scanLines is bufio.ScanLines with the line ends of the HTML standard:
+// LF, CRLF or a lone CR.
+func scanLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	i := bytes.IndexAny(data, "\r\n")
+	if i < 0 {
+		if atEOF {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
+	if data[i] == '\n' {
+		return i + 1, data[:i], nil
+	}
+	// A CR: an LF right after it belongs to the same line end, so with
+	// the CR last in the buffer the reader waits for one more byte.
+	if i+1 == len(data) && !atEOF {
+		return 0, nil, nil
+	}
+	if i+1 < len(data) && data[i+1] == '\n' {
+		return i + 2, data[:i], nil
+	}
+	return i + 1, data[:i], nil
 }
 
 // NewReader returns a Reader over r.
 func NewReader(r io.Reader) *Reader {
 	s := bufio.NewScanner(r)
+	s.Split(scanLines)
 	s.Buffer(make([]byte, 0, 64<<10), MaxLine)
-	return &Reader{s: s}
+	return &Reader{s: s, first: true}
 }
 
 // Heard reports whether the stream has sent anything yet: a frame, a
@@ -63,6 +95,10 @@ func (r *Reader) Next() (Frame, error) {
 	for r.s.Scan() {
 		r.heard = true
 		line := r.s.Text()
+		if r.first {
+			line = strings.TrimPrefix(line, "\ufeff")
+			r.first = false
+		}
 		if line == "" {
 			if hasData || f.ID != "" {
 				f.Data = data.Bytes()
@@ -85,6 +121,9 @@ func (r *Reader) Next() (Frame, error) {
 		case "event":
 			f.Event = value
 		case "data":
+			if data.Len()+len(value)+1 > MaxLine {
+				return Frame{}, bufio.ErrTooLong
+			}
 			if hasData {
 				data.WriteByte('\n')
 			}

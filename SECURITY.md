@@ -49,7 +49,9 @@ and the named tests check each property. Each test is named as
 | Any flipped byte of a private message is refused. A message opens once, also after the group is saved and restored, and a ratchet more than `mls.MaxForwardGenerations` ahead is refused. | `mls.TestTamperedMessages`, `mls.TestGroupLifecycle`, `mls.TestStateRoundTrip`, `mls.TestRatchetLimits` |
 | A removed member keeps no secret, and the encryption secret is gone once it seeds the secret tree. | `mls.TestRemovalDeletesSecrets`, `mls.TestEncryptionSecretDeleted` |
 | Each sender sends only what its kind may, a proposal from outside the group is refused unless the application accepts it, and RFC 9420's rules for a commit's proposals are each enforced. | `mls.TestPublicMessageSenders`, `mls.TestProposalsFromOutside`, `mls.TestCommitRules`, `mls.TestApplyProposalsRefusals` |
-| A key package or leaf that fails its own checks is refused, a signature key of small order among them, and every length read is checked against the bytes that remain. | `mls.TestKeyPackageSelfChecks`, `mls.TestLeafSelfChecks`, `mls.TestSmallOrderSignatureKey`, `mls.TestDecodingRefusals` |
+| A key package or leaf that fails its own checks is refused, a signature key or X25519 encryption key of small order among them, and so is a commit's path key of small order. Every length read is checked against the bytes that remain. | `mls.TestKeyPackageSelfChecks`, `mls.TestLeafSelfChecks`, `mls.TestSmallOrderSignatureKey`, `mls.TestX25519KeysOfSmallOrderAreRefused`, `mls.TestACommitPathKeyOfSmallOrderIsRefused`, `mls.TestDecodingRefusals` |
+| A leaf index past the tree names no member: a commit, proposal, sender or joined tree that names one is refused. | `mls.TestALeafIndexPastTheTreeNamesNoMember`, `mls.TestACommitFromALeafAliasIsRefused`, `mls.TestAnExternalRemoveOfALeafAliasIsRefused`, `mls.TestUnmergedLeafPastTheTreeIsRefused` |
+| The checks over the lists in a commit, a key package or a tree take time that grows with their length, not with its square. | `mls.TestPSKDuplicateCheckScalesLinearly`, `mls.TestLeafExtensionChecksScaleLinearly`, `mls.TestUnmergedLeafChecksScaleLinearly` |
 
 ## What is not defended
 

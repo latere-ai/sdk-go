@@ -33,6 +33,12 @@ type Request struct {
 	// plain or percent-encoded, is refused before it is sent, so an id may
 	// not be "." or "..".
 	Path string
+	// SecretPath lists path parameters of Path that are credentials, such
+	// as the token of a share link, each written as it appears in Path
+	// (escaped). Every error the call returns names them as {token}, the
+	// address a transport error quotes included. The request itself is
+	// sent with them, and a Hooks function sees them.
+	SecretPath []string
 	// Query holds the query parameters.
 	Query url.Values
 	// Body is encoded as JSON and sent when it is not nil.
@@ -370,7 +376,17 @@ func (c *Config) where(r *Request) string {
 	if r.SignedURL != "" {
 		return redact(r.SignedURL)
 	}
-	return r.Path
+	return r.maskSecrets(r.Path)
+}
+
+// maskSecrets replaces the secret path parameters of r in s with {token}.
+func (r *Request) maskSecrets(s string) string {
+	for _, secret := range r.SecretPath {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "{token}")
+		}
+	}
+	return s
 }
 
 // redact is an address as an error may name it: its scheme, host and
@@ -392,6 +408,7 @@ func (c *Config) redactError(r *Request, err error) {
 	if !errors.As(err, &ue) {
 		return
 	}
+	ue.URL = r.maskSecrets(ue.URL)
 	if u, perr := url.Parse(ue.URL); r.SignedURL != "" || perr != nil || u.Host != c.baseURL.Host {
 		ue.URL = redact(ue.URL)
 	}
@@ -469,6 +486,7 @@ func (c *Config) attempt(ctx context.Context, r *Request, target string, body []
 	req, err := http.NewRequestWithContext(ctx, r.Method, target, reader)
 	if err != nil {
 		// Sending the request again would build it the same way.
+		c.redactError(r, err)
 		return nil, &permanentError{err}
 	}
 	if r.Content != nil {
@@ -621,11 +639,11 @@ func (c *Config) url(r *Request) (string, error) {
 		return r.SignedURL, nil
 	}
 	if !strings.HasPrefix(r.Path, "/") || strings.ContainsAny(r.Path, "?#") {
-		return "", fmt.Errorf("latere: the path %q does not start with / or holds a query or a fragment", r.Path)
+		return "", fmt.Errorf("latere: the path %q does not start with / or holds a query or a fragment", c.where(r))
 	}
 	for seg := range strings.SplitSeq(r.Path, "/") {
 		if dec, err := url.PathUnescape(seg); err == nil && (dec == "." || dec == "..") {
-			return "", fmt.Errorf("latere: the path %q has a %q segment; an id may not be . or ..", r.Path, dec)
+			return "", fmt.Errorf("latere: the path %q has a %q segment; an id may not be . or ..", c.where(r), dec)
 		}
 	}
 	s := c.baseURL.String() + r.Path

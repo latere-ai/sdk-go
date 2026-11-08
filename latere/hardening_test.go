@@ -5,9 +5,11 @@ package latere
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -213,5 +215,51 @@ func TestAPathWithADotSegmentIsRefusedUnsent(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Errorf("%d requests arrived, want 3", calls.Load())
+	}
+}
+
+func TestASecretPathParameterNeverReachesAnError(t *testing.T) {
+	const secret = "shr_SECRETTOKEN123"
+	path := "/v1/shares/" + secret + "/images"
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "bad") {
+			fmt.Fprint(w, "not json")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer bad.Close()
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	goneURL := gone.URL
+	gone.Close() // nothing listens: the call fails on the network
+
+	check := func(name string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Errorf("%s: want an error", name)
+			return
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: the error names the secret: %v", name, err)
+		}
+		var ue *url.Error
+		if errors.As(err, &ue) && strings.Contains(ue.URL, secret) {
+			t.Errorf("%s: the url.Error names the secret: %v", name, ue.URL)
+		}
+	}
+
+	c, _ := NewConfig(WithBaseURL(goneURL), WithoutCredentials(), WithMaxRetries(0))
+	check("transport failure", c.Do(t.Context(), &Request{Method: "GET", Path: path, SecretPath: []string{secret}}, nil))
+	check("unbuildable request", c.Do(t.Context(), &Request{Method: "GET", Path: path + "/%zz", SecretPath: []string{secret}}, nil))
+	check("dot segment", c.Do(t.Context(), &Request{Method: "GET", Path: path + "/..", SecretPath: []string{secret}}, nil))
+	_, err := c.Open(t.Context(), &Request{Method: "GET", Path: path, SecretPath: []string{secret}})
+	check("open", err)
+
+	c, _ = NewConfig(WithBaseURL(bad.URL), WithoutCredentials())
+	var out map[string]any
+	err = c.Do(t.Context(), &Request{Method: "GET", Path: "/v1/shares/bad" + secret, SecretPath: []string{"bad" + secret}}, &out)
+	check("refused answer", err)
+	if err != nil && !strings.Contains(err.Error(), "{token}") {
+		t.Errorf("the error does not show {token}: %v", err)
 	}
 }

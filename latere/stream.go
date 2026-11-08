@@ -61,7 +61,7 @@ func (c *Config) Stream(ctx context.Context, r *Request, done func(Frame) bool) 
 			}
 			if mt, _, perr := mime.ParseMediaType(resp.Header.Get("Content-Type")); perr != nil || mt != "text/event-stream" {
 				closeStream(resp)
-				yield(Frame{}, fmt.Errorf("latere: the answer to the stream of %s is %q, not text/event-stream", r.Path, resp.Header.Get("Content-Type")))
+				yield(Frame{}, fmt.Errorf("latere: the answer to the stream of %s is %q, not text/event-stream", c.where(r), resp.Header.Get("Content-Type")))
 				return
 			}
 			lastID, heard, finished, stopped, readErr := c.readFrames(resp, done, yield)
@@ -70,11 +70,11 @@ func (c *Config) Stream(ctx context.Context, r *Request, done func(Frame) bool) 
 				return
 			}
 			if errors.Is(readErr, bufio.ErrTooLong) {
-				yield(Frame{}, fmt.Errorf("latere: the stream of %s holds an event larger than %d bytes, the most the SDK reads: %w", r.Path, sse.MaxLine, readErr))
+				yield(Frame{}, fmt.Errorf("latere: the stream of %s holds an event larger than %d bytes, the most the SDK reads: %w", c.where(r), sse.MaxLine, readErr))
 				return
 			}
 			if ctx.Err() != nil {
-				yield(Frame{}, fmt.Errorf("latere: the stream of %s: %w", r.Path, ctx.Err()))
+				yield(Frame{}, fmt.Errorf("latere: the stream of %s: %w", c.where(r), ctx.Err()))
 				return
 			}
 			if lastID != "" {
@@ -84,11 +84,11 @@ func (c *Config) Stream(ctx context.Context, r *Request, done func(Frame) bool) 
 				failures = 0
 			}
 			if failures >= c.maxRetries {
-				yield(Frame{}, fmt.Errorf("latere: the stream of %s dropped: %w", r.Path, readErr))
+				yield(Frame{}, fmt.Errorf("latere: the stream of %s dropped: %w", c.where(r), readErr))
 				return
 			}
 			if err := c.sleep(ctx, c.backoff(failures)); err != nil {
-				yield(Frame{}, fmt.Errorf("latere: the stream of %s: %w", r.Path, err))
+				yield(Frame{}, fmt.Errorf("latere: the stream of %s: %w", c.where(r), err))
 				return
 			}
 			failures++

@@ -446,3 +446,21 @@ func TestRawJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestARenameIsSentOnceAndOtherChangesAreRetried(t *testing.T) {
+	c, f := newFake(t, 2, map[string]http.HandlerFunc{
+		"PATCH /v1/apps/apps/tide-tables": answer(http.StatusServiceUnavailable, `{"error":{"code":"unavailable","message":"Try again.","details":{}}}`),
+	})
+	if _, err := c.UpdateApp(t.Context(), "tide-tables", &apps.UpdateAppParams{Slug: "tides"}); err == nil {
+		t.Fatal("UpdateApp succeeded against a failing API")
+	}
+	if n := len(f.record()); n != 1 {
+		t.Errorf("a rename sent %d requests, want 1", n)
+	}
+	if _, err := c.UpdateApp(t.Context(), "tide-tables", &apps.UpdateAppParams{Name: "Tides"}); err == nil {
+		t.Fatal("UpdateApp succeeded against a failing API")
+	}
+	if n := len(f.record()) - 1; n != 3 {
+		t.Errorf("a change of the name sent %d requests, want 3", n)
+	}
+}

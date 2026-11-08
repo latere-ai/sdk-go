@@ -440,6 +440,13 @@ type SettingsUpdate struct {
 
 // UpdateApp changes the app slug names and returns it as changed. A new
 // slug another app holds returns an error matching latere.ErrConflict.
+//
+// A change that sets values is sent again after a failure that may pass,
+// as the Config's retries allow, since sending it twice has the effect of
+// sending it once. A change that renames the app, one that sets Slug, is
+// sent once: if the answer is lost after the rename landed, a second send
+// would go to the old slug and be refused although the change was made.
+// Read the app by its new slug to learn the outcome.
 func (c *Client) UpdateApp(ctx context.Context, slug string, params *UpdateAppParams) (*App, error) {
 	if slug == "" {
 		return nil, errNoSlug
@@ -449,8 +456,13 @@ func (c *Client) UpdateApp(ctx context.Context, slug string, params *UpdateAppPa
 	}
 	var out App
 	// A change sets values, so sending it again has the effect of sending it
-	// once, and it is retried.
-	if err := c.cfg.Do(ctx, &latere.Request{Method: http.MethodPatch, Path: appPath(slug), Body: params, Retry: latere.RetryAlways}, &out); err != nil {
+	// once, and it is retried, unless it renames the app: the repeat would
+	// name a slug the app no longer has.
+	retry := latere.RetryAlways
+	if params.Slug != "" {
+		retry = latere.RetryNever
+	}
+	if err := c.cfg.Do(ctx, &latere.Request{Method: http.MethodPatch, Path: appPath(slug), Body: params, Retry: retry}, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

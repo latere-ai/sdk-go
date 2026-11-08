@@ -306,7 +306,11 @@ func TestUpdateMemory(t *testing.T) {
 		if n := len(got) - before; n != 1 {
 			t.Errorf("a move %+v was sent %d times; it is sent once", move, n)
 		}
-		if b := got[before].body; b["scope"] != nilIfEmpty(string(move.Scope)) || b["project"] != nilIfEmpty(move.Project) {
+		wantScope := move.Scope
+		if wantScope == "" && move.Project != "" {
+			wantScope = memory.ScopeProject
+		}
+		if b := got[before].body; b["scope"] != nilIfEmpty(string(wantScope)) || b["project"] != nilIfEmpty(move.Project) {
 			t.Errorf("a move %+v sent %v", move, b)
 		}
 	}
@@ -570,5 +574,54 @@ func TestAClientOfNoConfigFails(t *testing.T) {
 	}
 	if _, err := c.ExportMemory(t.Context()); err == nil {
 		t.Error("an export with no Config succeeded")
+	}
+}
+
+func TestAProjectWithoutAScopeIsSentAsProjectScope(t *testing.T) {
+	c, calls := fakeAPI(t, 0, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.URL.Path == "/v1/account/memory/import" {
+			answer(w, http.StatusCreated, `{"added":[],"skipped":0}`)
+			return
+		}
+		answer(w, http.StatusCreated, one)
+	})
+	add := &memory.AddMemoryParams{Project: projectID, Description: "Tide tables only."}
+	if _, err := c.AddMemory(t.Context(), add); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ImportMemory(t.Context(), &memory.ImportMemoryParams{Project: projectID, Text: "Topic: tides"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UpdateMemory(t.Context(), memory.Ref{ID: "short-lists"}, &memory.UpdateMemoryParams{Project: projectID}); err != nil {
+		t.Fatal(err)
+	}
+	got := calls()
+	if len(got) != 3 {
+		t.Fatalf("%d requests, want 3", len(got))
+	}
+	for _, g := range got {
+		if g.body["project"] != projectID || g.body["scope"] != "project" {
+			t.Errorf("%s %s sent project %v with scope %v", g.method, g.path, g.body["project"], g.body["scope"])
+		}
+	}
+	if add.Scope != "" {
+		t.Errorf("AddMemory changed the caller's params: scope %q", add.Scope)
+	}
+}
+
+func TestAMemoryOfYouNamingAProjectIsRefusedBeforeSending(t *testing.T) {
+	c, calls := fakeAPI(t, 0, func(w http.ResponseWriter, r *http.Request, _ int) {
+		answer(w, http.StatusCreated, one)
+	})
+	_, err1 := c.AddMemory(t.Context(), &memory.AddMemoryParams{Scope: memory.ScopeYou, Project: projectID, Description: "x"})
+	_, err2 := c.ImportMemory(t.Context(), &memory.ImportMemoryParams{Scope: memory.ScopeYou, Project: projectID, Text: "x"})
+	_, err3 := c.UpdateMemory(t.Context(), memory.Ref{ID: "short-lists"}, &memory.UpdateMemoryParams{Scope: memory.ScopeYou, Project: projectID})
+	for i, err := range []error{err1, err2, err3} {
+		if err == nil {
+			t.Errorf("call %d: no error", i)
+		}
+	}
+	if n := len(calls()); n != 0 {
+		t.Errorf("%d requests were sent", n)
 	}
 }

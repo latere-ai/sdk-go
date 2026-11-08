@@ -194,6 +194,19 @@ func (r Ref) path() (string, error) {
 	return "", errors.New("memory: the scope " + string(r.Scope) + " is neither ScopeYou nor ScopeProject")
 }
 
+// scopeOf returns the scope a request names: scope as it is, ScopeProject
+// when only a project is named, and an error when the scope is ScopeYou
+// and a project is named too. op names the call in the error.
+func scopeOf(op string, scope Scope, project string) (Scope, error) {
+	switch {
+	case project != "" && scope == "":
+		return ScopeProject, nil
+	case project != "" && scope == ScopeYou:
+		return "", errors.New("memory: " + op + ": the memory is of You and names a project")
+	}
+	return scope, nil
+}
+
 // A Memory is one thing Latere remembers about the person.
 type Memory struct {
 	// Scope is whose the memory is: the person's own, or a project's.
@@ -363,7 +376,8 @@ func (c *Client) ListMemories(ctx context.Context) (*List, error) {
 // AddMemoryParams are a memory the person adds.
 type AddMemoryParams struct {
 	// Scope is whose the memory is: ScopeYou, or ScopeProject with
-	// Project. Empty is ScopeYou.
+	// Project. Empty is ScopeProject when Project is set, and ScopeYou
+	// otherwise. ScopeYou with a Project is refused before any request.
 	Scope Scope `json:"scope,omitempty"`
 	// Project is the id of the project the memory is added to, with
 	// ScopeProject.
@@ -396,8 +410,14 @@ func (c *Client) AddMemory(ctx context.Context, params *AddMemoryParams) (*Memor
 	if params == nil || strings.TrimSpace(params.Description) == "" {
 		return nil, errors.New("memory: AddMemory: the description is empty")
 	}
+	scope, err := scopeOf("AddMemory", params.Scope, params.Project)
+	if err != nil {
+		return nil, err
+	}
+	body := *params
+	body.Scope = scope
 	var out Memory
-	req := &latere.Request{Method: http.MethodPost, Path: basePath, Body: params, Retry: latere.RetryNever}
+	req := &latere.Request{Method: http.MethodPost, Path: basePath, Body: &body, Retry: latere.RetryNever}
 	if err := c.do(ctx, req, &out); err != nil {
 		return nil, err
 	}
@@ -433,7 +453,9 @@ type UpdateMemoryParams struct {
 	// Body is its new body; a pointer to "" removes it.
 	Body *string `json:"body,omitzero"`
 	// Scope moves the memory: ScopeYou to the person's own, or
-	// ScopeProject with Project to one of their projects.
+	// ScopeProject with Project to one of their projects. Empty with a
+	// Project is ScopeProject; ScopeYou with a Project is refused before
+	// any request.
 	Scope Scope `json:"scope,omitempty"`
 	// Project is the id of the project the memory moves to, with
 	// ScopeProject.
@@ -470,6 +492,13 @@ func (c *Client) UpdateMemory(ctx context.Context, ref Ref, params *UpdateMemory
 	if params == nil {
 		params = &UpdateMemoryParams{}
 	}
+	scope, err := scopeOf("UpdateMemory", params.Scope, params.Project)
+	if err != nil {
+		return nil, err
+	}
+	body := *params
+	body.Scope = scope
+	params = &body
 	req := &latere.Request{Method: http.MethodPatch, Path: p, Body: params, Header: ifMatch(params.IfMatch), Retry: latere.RetryAlways}
 	if params.moves() {
 		req.Retry = latere.RetryNever
@@ -684,7 +713,8 @@ type ImportMemoryParams struct {
 	// into. At most Limits.MaxImportLines lines are read. Required.
 	Text string `json:"text"`
 	// Scope is whose the memories are: ScopeYou, or ScopeProject with
-	// Project. Empty is ScopeYou.
+	// Project. Empty is ScopeProject when Project is set, and ScopeYou
+	// otherwise. ScopeYou with a Project is refused before any request.
 	Scope Scope `json:"scope,omitempty"`
 	// Project is the id of the project they are imported into, with
 	// ScopeProject.
@@ -734,8 +764,14 @@ func (c *Client) ImportMemory(ctx context.Context, params *ImportMemoryParams) (
 	if params == nil || strings.TrimSpace(params.Text) == "" {
 		return nil, errors.New("memory: ImportMemory: the text is empty")
 	}
+	scope, err := scopeOf("ImportMemory", params.Scope, params.Project)
+	if err != nil {
+		return nil, err
+	}
+	body := *params
+	body.Scope = scope
 	var out Imported
-	req := &latere.Request{Method: http.MethodPost, Path: basePath + "/import", Body: params, Retry: latere.RetryNever}
+	req := &latere.Request{Method: http.MethodPost, Path: basePath + "/import", Body: &body, Retry: latere.RetryNever}
 	if err := c.do(ctx, req, &out); err != nil {
 		return nil, err
 	}

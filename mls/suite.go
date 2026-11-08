@@ -4,6 +4,7 @@
 package mls
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -389,10 +390,33 @@ func (s *suite) hpkePublic(priv []byte) ([]byte, error) {
 	return sk.PublicKey().Bytes(), nil
 }
 
+// x25519Probe is the fixed private scalar checkHPKEPublicKey agrees a key
+// with to tell a point of small order from a usable one.
+var x25519Probe = bytes.Repeat([]byte{0x2a}, 32)
+
 // checkHPKEPublicKey reports whether pub is a valid HPKE public key for
-// the suite.
+// the suite, one that a sender can encrypt to. The NIST curves validate
+// the point when it is parsed. X25519 takes any 32 bytes, including the
+// points of small order, whose Diffie-Hellman output is all zero and which
+// HPKE refuses (RFC 9180, Section 7.1.4), so a member holding such a key
+// would be a leaf no commit can reach. For X25519 the key is agreed once
+// with a fixed scalar, and a small order point fails there.
 func (s *suite) checkHPKEPublicKey(pub []byte) error {
 	if _, err := s.kem.NewPublicKey(pub); err != nil {
+		return fmt.Errorf("mls: HPKE public key: %w", err)
+	}
+	if s.id != MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 {
+		return nil
+	}
+	pk, err := ecdh.X25519().NewPublicKey(pub)
+	if err != nil {
+		return fmt.Errorf("mls: HPKE public key: %w", err)
+	}
+	sk, err := ecdh.X25519().NewPrivateKey(x25519Probe)
+	if err != nil {
+		return fmt.Errorf("mls: HPKE public key: %w", err)
+	}
+	if _, err := sk.ECDH(pk); err != nil {
 		return fmt.Errorf("mls: HPKE public key: %w", err)
 	}
 	return nil

@@ -5,6 +5,7 @@ package mls
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -669,5 +670,130 @@ func TestUnmergedLeafPastTheTreeIsRefused(t *testing.T) {
 		if err := tree.verifyUnmergedLeaves(); err == nil {
 			t.Errorf("an unmerged leaf %d past the tree is accepted", l)
 		}
+	}
+}
+
+// smallOrderX25519 lists encodings of the X25519 points of small order,
+// including the non-canonical ones: agreeing a key with any of them gives
+// an all-zero output, which HPKE refuses (RFC 9180, Section 7.1.4).
+func smallOrderX25519(t testing.TB) map[string][]byte {
+	t.Helper()
+	hexKey := func(h string) []byte {
+		b, err := hex.DecodeString(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	top := func(first byte) []byte {
+		b := bytes.Repeat([]byte{0xff}, 32)
+		b[0], b[31] = first, 0x7f
+		return b
+	}
+	one := make([]byte, 32)
+	one[0] = 1
+	return map[string][]byte{
+		"zero":     make([]byte, 32),
+		"one":      one,
+		"order 8a": hexKey("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"),
+		"order 8b": hexKey("5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157"),
+		"p-1":      top(0xec),
+		"p":        top(0xed),
+		"p+1":      top(0xee),
+	}
+}
+
+// resigned returns the client's key package with mutate applied to it and
+// both its leaf and itself signed again.
+func resigned(t *testing.T, c *client, mutate func(*keyPackage)) *keyPackage {
+	t.Helper()
+	kp := c.kp.kp
+	mutate(&kp)
+	s := mustSuite(t, uint16(testSuite))
+	if err := kp.leaf.sign(s, c.signer, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if kp.signature, err = s.signWithLabel(c.signer, "KeyPackageTBS", encode(kp.marshalContent)); err != nil {
+		t.Fatal(err)
+	}
+	return &kp
+}
+
+// An X25519 key of small order is refused wherever the package takes an
+// HPKE public key: a key package's init key, a leaf's encryption key in a
+// key package or an update, and a key on a commit's path. Without it a
+// client added with such a key would stop every later commit whose path
+// reaches its leaf (RFC 9420, Sections 7.3 and 12.4.2).
+func TestX25519KeysOfSmallOrderAreRefused(t *testing.T) {
+	s := mustSuite(t, uint16(testSuite))
+	_, good, err := s.generateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkHPKEPublicKey(good); err != nil {
+		t.Fatalf("a fresh key is refused: %v", err)
+	}
+	for name, low := range smallOrderX25519(t) {
+		t.Run(name, func(t *testing.T) {
+			if err := s.checkHPKEPublicKey(low); err == nil {
+				t.Error("checkHPKEPublicKey takes the key")
+			}
+
+			dave := newClient(t, testSuite, "dave")
+			init := resigned(t, dave, func(kp *keyPackage) { kp.initKey = low })
+			if _, err := ParseKeyPackage(encode((&mlsMessage{wireFormat: WireFormatKeyPackage, keyPackage: init}).marshal)); err == nil {
+				t.Error("ParseKeyPackage takes an init key of small order")
+			}
+			enc := resigned(t, dave, func(kp *keyPackage) { kp.leaf.encryptionKey = low })
+			if _, err := ParseKeyPackage(encode((&mlsMessage{wireFormat: WireFormatKeyPackage, keyPackage: enc}).marshal)); err == nil {
+				t.Error("ParseKeyPackage takes an encryption key of small order")
+			}
+			alice, bob := pair(t, Config{})
+			if _, err := alice.group.Commit(CommitOptions{Add: []*KeyPackage{{kp: *enc}}}); err == nil {
+				t.Error("Commit adds a client whose encryption key has small order")
+			}
+
+			// An update whose leaf carries the key.
+			leaf := bob.group.tree.leaf(bob.group.Leaf())
+			upd := *leaf
+			upd.source, upd.encryptionKey, upd.signature = leafSourceUpdate, low, nil
+			if err := upd.sign(s, bob.signer, bob.group.ctx.groupID, bob.group.Leaf()); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkLeafSelf(s, &upd, bob.group.ctx.groupID, bob.group.Leaf()); err == nil {
+				t.Error("an update leaf with an encryption key of small order passes its self check")
+			}
+		})
+	}
+}
+
+// A commit whose path carries a parent key of small order, or a leaf of
+// small order, is refused when it is staged.
+func TestACommitPathKeyOfSmallOrderIsRefused(t *testing.T) {
+	cfg := Config{PublicHandshake: true}
+	for name, low := range smallOrderX25519(t) {
+		t.Run(name, func(t *testing.T) {
+			alice, bob, _ := trio(t, cfg)
+			sc, err := bob.group.Commit(CommitOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := parseMessage(sc.Message())
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := &authenticatedContent{wireFormat: WireFormatPublicMessage, content: m.public.content, auth: m.public.auth}
+			path := a.content.commit.path
+			if len(path.nodes) == 0 {
+				t.Fatal("the commit has no parent keys on its path")
+			}
+			if _, err := alice.group.stagePublic(&alice.group.cfg, nil, a); err != nil {
+				t.Fatalf("the untouched commit does not stage: %v", err)
+			}
+			path.nodes[0].encryptionKey = low
+			_, err = alice.group.stagePublic(&alice.group.cfg, nil, a)
+			wantErrContaining(t, "a parent key of small order", err, "HPKE public key")
+		})
 	}
 }

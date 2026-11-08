@@ -32,21 +32,69 @@ type Entry struct {
 	// SignatureKey is the key of the sender's leaf.
 	SignatureKey []byte
 	// Attestation is, for a message from Latere's member, its leaf's
-	// attestation.
+	// attestation, which NewEntryIn copies.
 	Attestation []byte
 }
 
 // NewEntry is the entry of a message Process returned, from the member
-// who sent it.
+// who sent it. A message from Latere's member needs its leaf's
+// attestation, which the message does not carry: for one, NewEntry
+// returns an error that names NewEntryIn, which builds the entry from the
+// group that holds the sender's leaf.
 func NewEntry(m *mls.Message) (Entry, error) {
-	if m.Kind != mls.MessageApplication || m.Sender.Kind != mls.SenderMember {
-		return Entry{}, errors.New("messaging: only a member's application message is shared")
-	}
-	id, err := ParseCredential(m.Sender.Credential)
+	e, id, err := newEntry(m)
 	if err != nil {
 		return Entry{}, err
 	}
-	return Entry{Signed: bytes.Clone(m.Signed), Sender: id, SignatureKey: bytes.Clone(m.Sender.SignatureKey)}, nil
+	if id.Latere() {
+		return Entry{}, errors.New("messaging: a message from Latere's member needs its leaf's attestation; build its entry with NewEntryIn")
+	}
+	return e, nil
+}
+
+// NewEntryIn is the entry of a message Process returned, from the member
+// who sent it, built with the group that processed it. For a message from
+// Latere's member it copies the attestation from the sender's leaf, so the
+// entry verifies with CheckLatere; for any other it is the entry NewEntry
+// makes. Call it with the group at the epoch the message was processed
+// in, before a later commit changes the sender's leaf. It returns an error
+// when the group has no leaf for the sender with the message's credential
+// and key, or when Latere's leaf carries no attestation.
+func NewEntryIn(g Group, m *mls.Message) (Entry, error) {
+	e, id, err := newEntry(m)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !id.Latere() {
+		return e, nil
+	}
+	for _, l := range g.Members() {
+		if l.Leaf != m.Sender.Leaf {
+			continue
+		}
+		if !bytes.Equal(l.SignatureKey, m.Sender.SignatureKey) || !bytes.Equal(l.Credential.Identity, m.Sender.Credential.Identity) {
+			break
+		}
+		for _, x := range l.Extensions {
+			if x.Type == AttestationExtension {
+				e.Attestation = bytes.Clone(x.Data)
+				return e, nil
+			}
+		}
+		return Entry{}, errors.New("messaging: Latere's member carries no attestation")
+	}
+	return Entry{}, errors.New("messaging: the group has no leaf for the message's sender")
+}
+
+func newEntry(m *mls.Message) (Entry, Identity, error) {
+	if m.Kind != mls.MessageApplication || m.Sender.Kind != mls.SenderMember {
+		return Entry{}, Identity{}, errors.New("messaging: only a member's application message is shared")
+	}
+	id, err := ParseCredential(m.Sender.Credential)
+	if err != nil {
+		return Entry{}, Identity{}, err
+	}
+	return Entry{Signed: bytes.Clone(m.Signed), Sender: id, SignatureKey: bytes.Clone(m.Sender.SignatureKey)}, id, nil
 }
 
 const entryVersion = 1

@@ -317,3 +317,66 @@ func sha256Sum(b []byte) []byte {
 	s := sha256.Sum256(b)
 	return s[:]
 }
+
+func TestLatereEntryVerifiesWithItsAttestation(t *testing.T) {
+	w, alice, bob, carol := trio(t)
+	conv := string(alice.group.GroupID())
+	l := w.latere(conv)
+	s := state(t, alice.group)
+	s.Level = LevelTakesPart
+	if _, err := w.commit(alice, letIn(t, alice, s, l), []*device{bob, carol}, l); err != nil {
+		t.Fatal(err)
+	}
+	b, err := EncodePayload(Payload{ID: "answer-1", SentAt: time.UnixMilli(1_700_000_000_000).UTC(), Type: PayloadText, Text: "hi", AskedBy: "bob", Ref: "q-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err := l.group.Encrypt(b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := alice.group.Process(ct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckMessage(state(t, alice.group), m.Sender); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewEntry(m); err == nil || !strings.Contains(err.Error(), "NewEntryIn") {
+		t.Fatalf("NewEntry of Latere's message: %v, want a refusal that names NewEntryIn", err)
+	}
+	e, err := NewEntryIn(alice.group, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEntry(e, alice.group.GroupID(), w.keyCheck(alice.group.GroupID())); err != nil {
+		t.Fatalf("an entry NewEntryIn made of Latere's message does not verify: %v", err)
+	}
+	back, err := ParseEntry(e.Bytes())
+	if err != nil || !bytes.Equal(back.Attestation, e.Attestation) || len(e.Attestation) == 0 {
+		t.Fatalf("the attestation does not survive the encoding: %v", err)
+	}
+	// A group without the sender's leaf, or with another key at it, gives no entry.
+	other := *m
+	other.Sender.Leaf = 99
+	if _, err := NewEntryIn(alice.group, &other); err == nil {
+		t.Fatal("an entry of a sender with no leaf")
+	}
+	other = *m
+	other.Sender.SignatureKey = bytes.Repeat([]byte{1}, 32)
+	if _, err := NewEntryIn(alice.group, &other); err == nil {
+		t.Fatal("an entry of a sender under another key")
+	}
+}
+
+func TestNewEntryInOfAPersonIsNewEntry(t *testing.T) {
+	_, alice, _, received := chat(t, 1, "hi")
+	a, err := NewEntry(received[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewEntryIn(alice.group, received[0])
+	if err != nil || !bytes.Equal(a.Bytes(), b.Bytes()) {
+		t.Fatalf("NewEntryIn of a person's message differs from NewEntry: %v", err)
+	}
+}

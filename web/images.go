@@ -130,7 +130,7 @@ func (c *Client) ReadSharedImage(ctx context.Context, token, address string, wid
 	if err := checkImage("ReadSharedImage", address, width); err != nil {
 		return nil, err
 	}
-	return c.openImage(ctx, "/v1/shares/"+url.PathEscape(token)+"/images", address, width, true)
+	return c.openImage(ctx, "/v1/shares/"+url.PathEscape(token)+"/images", address, width, true, url.PathEscape(token))
 }
 
 // checkImage refuses, before any request, an address or a width the
@@ -152,14 +152,16 @@ func checkImage(call, address string, width ImageWidth) error {
 }
 
 // openImage reads the picture at address through path, with no credential
-// when anonymous says the route reads none.
-func (c *Client) openImage(ctx context.Context, path, address string, width ImageWidth, anonymous bool) (*ImageReader, error) {
+// when anonymous says the route reads none. Every error names the path
+// parameters in secret, such as a share link's token, as {token}.
+func (c *Client) openImage(ctx context.Context, path, address string, width ImageWidth, anonymous bool, secret ...string) (*ImageReader, error) {
 	resp, err := c.cfg.Open(ctx, &latere.Request{
-		Method:    http.MethodGet,
-		Path:      path,
-		Query:     url.Values{"url": {address}, "width": {strconv.Itoa(int(width))}},
-		Header:    http.Header{"Accept": {"image/*"}},
-		Anonymous: anonymous,
+		Method:     http.MethodGet,
+		Path:       path,
+		Query:      url.Values{"url": {address}, "width": {strconv.Itoa(int(width))}},
+		Header:     http.Header{"Accept": {"image/*"}},
+		Anonymous:  anonymous,
+		SecretPath: secret,
 	})
 	var apiErr *latere.Error
 	switch {

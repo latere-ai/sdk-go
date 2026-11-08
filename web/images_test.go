@@ -206,3 +206,21 @@ func TestReadSharedImageDoesNotNeedWorkingCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A share link's token reads the conversation, so a failed read of its
+// picture names it as {token}, the address a transport error quotes
+// included.
+func TestASharedImageErrorNeverNamesTheToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	base := srv.URL
+	srv.Close() // nothing listens: the call fails on the network
+	cfg, err := latere.NewConfig(latere.WithBaseURL(base), latere.WithoutCredentials(), latere.WithMaxRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "shr_SECRETTOKEN123"
+	_, err = web.New(cfg).ReadSharedImage(context.Background(), token, "https://example.org/a.png", web.ImageSmall)
+	if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "{token}") {
+		t.Errorf("err = %v, want one that names the token as {token}", err)
+	}
+}

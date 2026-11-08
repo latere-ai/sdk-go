@@ -72,10 +72,10 @@ type Summary struct {
 }
 
 // Number returns Value as a number, and false when the summary holds none:
-// nothing is valued, or the value is a distribution.
+// nothing is valued (absent or null), or the value is a distribution.
 func (s *Summary) Number() (float64, bool) {
 	var v float64
-	if len(s.Value) == 0 || json.Unmarshal(s.Value, &v) != nil {
+	if len(s.Value) == 0 || s.Value.Kind() == 'n' || json.Unmarshal(s.Value, &v) != nil {
 		return 0, false
 	}
 	return v, true
@@ -202,10 +202,11 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 }
 
 // DeltaNumber returns the delta as one number, and false when the result
-// has none: it is descriptive or its delta is one per label.
+// has none: it is descriptive (absent or null) or its delta is one per
+// label.
 func (r *Result) DeltaNumber() (float64, bool) {
 	var v float64
-	if len(r.Delta) == 0 || json.Unmarshal(r.Delta, &v) != nil {
+	if len(r.Delta) == 0 || r.Delta.Kind() == 'n' || json.Unmarshal(r.Delta, &v) != nil {
 		return 0, false
 	}
 	return v, true

@@ -515,3 +515,20 @@ func TestProgressDecodesRetried(t *testing.T) {
 		t.Errorf("progress = %+v, declared %d, runs done %d", e.Progress, e.RunsDeclared(), e.RunsDone())
 	}
 }
+
+func TestANullValueOrDeltaIsNoNumber(t *testing.T) {
+	var s evals.Summary
+	if err := json.Unmarshal([]byte(`{"n":3,"denominator":0,"missing":3,"not_applicable":0,"final":false,"value":null}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := s.Number(); ok {
+		t.Errorf("Summary.Number of null = %v, true", v)
+	}
+	var r evals.Result
+	if err := json.Unmarshal([]byte(`{"metric":"m","level":"suite","delta":null}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := r.DeltaNumber(); ok {
+		t.Errorf("Result.DeltaNumber of null = %v, true", v)
+	}
+}

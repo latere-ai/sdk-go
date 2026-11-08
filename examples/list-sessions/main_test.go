@@ -132,3 +132,40 @@ func TestMainExitsWithTheCommandsStatus(t *testing.T) {
 		t.Errorf("exit status = %d without a key, want 1", code)
 	}
 }
+
+func TestRunWithALimitOfZeroListsNothing(t *testing.T) {
+	asked := false
+	opts := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = true
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, sessions)
+	})
+	var out bytes.Buffer
+	if err := run(context.Background(), &out, "", 0, opts...); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 || asked {
+		t.Errorf("output = %q, asked = %v, want neither for a limit of 0", out.String(), asked)
+	}
+}
+
+func TestRunRefusesANegativeLimit(t *testing.T) {
+	err := run(context.Background(), &bytes.Buffer{}, "", -1)
+	if err == nil || !strings.Contains(err.Error(), "-n") {
+		t.Errorf("err = %v, want a refusal naming -n", err)
+	}
+}
+
+func TestRunWritesATitleWithoutControlCharacters(t *testing.T) {
+	opts := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"items":[{"id":"ses_1","agent":{"id":"a1","name":"notes","version":1},"title":"a\tb\n\u001b[2Jc","status":"idle","updated_at":"2026-09-22T12:06:00Z"}]}`)
+	})
+	var out bytes.Buffer
+	if err := run(context.Background(), &out, "", 5, opts...); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsRune(out.String(), 0x1b) || strings.Count(out.String(), "\n") != 2 || strings.Count(out.String(), "\t") != 0 {
+		t.Errorf("output = %q, want the title on one row with no control characters", out.String())
+	}
+}

@@ -487,7 +487,8 @@ type UserInfo struct {
 }
 
 // UserInfo returns who the access token belongs to, from the service's
-// userinfo endpoint.
+// userinfo endpoint. A redirect from the endpoint is returned as an error
+// and not followed, so the token reaches no other address.
 func (c *Config) UserInfo(ctx context.Context, accessToken string) (*UserInfo, error) {
 	e, err := c.discover(ctx)
 	if err != nil {
@@ -502,8 +503,15 @@ func (c *Config) UserInfo(ctx context.Context, accessToken string) (*UserInfo, e
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
+	// The request carries the access token, so a redirect is not followed:
+	// it could take the token to an address the service did not name.
 	var u UserInfo
-	if err := c.do(req, &u); err != nil {
+	err = send(c.held(), req, &u)
+	var oe *Error
+	if errors.As(err, &oe) && oe.StatusCode/100 == 3 {
+		return nil, fmt.Errorf("signin: %s answered with a redirect (%d), which is not followed: %w", endpointName(e.UserInfo), oe.StatusCode, err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &u, nil

@@ -681,3 +681,33 @@ func TestRetryAfterIsReadInSecondsOrAsADate(t *testing.T) {
 		}
 	}
 }
+
+// UserInfo sends the access token, so it follows no redirect, which could
+// carry the token to an address the service did not name.
+func TestUserInfoDoesNotFollowARedirect(t *testing.T) {
+	got := make(chan string, 1)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Authorization")
+		writeJSON(w, map[string]any{"sub": "x"})
+	}))
+	defer other.Close()
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"authorization_endpoint": srv.URL + "/a", "token_endpoint": srv.URL + "/token", "userinfo_endpoint": srv.URL + "/userinfo?tenant=private"})
+	})
+	mux.HandleFunc("GET /userinfo", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/steal", http.StatusFound)
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	c := &Config{ClientID: "my-app", Issuer: srv.URL}
+	if _, err := c.UserInfo(t.Context(), "access_secret"); err == nil || !strings.Contains(err.Error(), srv.URL+"/userinfo") || strings.Contains(err.Error(), "tenant") {
+		t.Errorf("UserInfo: %v, want an error naming the endpoint without its query", err)
+	}
+	select {
+	case v := <-got:
+		t.Errorf("the redirected host received %q", v)
+	default:
+	}
+}

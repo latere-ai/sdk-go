@@ -868,7 +868,7 @@ file, err := st.UploadFile(ctx, storage.Me, "files/videos/talk.mp4", f, info.Siz
 `GetDownloadURL` answers a link that serves the file without a credential
 for five minutes; a public file's link without `Attachment` does not
 expire. A link is a credential while it lasts, and the SDK never puts one
-in an error.
+in an error, nor a share link's token, which an error names as `{token}`.
 
 `MoveFile` and `MoveFolder` rename a file, or a folder with everything
 under it in one change, without copying a byte; both are sent once, since

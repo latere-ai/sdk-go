@@ -275,12 +275,28 @@ signed link's query is its credential, so an error names a signed URL,
 and any address of another host than the API's, by its scheme, host and
 path alone, and never quotes a Location net/http could not parse.
 
+Every other redirect of a request that carries a credential, the token
+exchanges included, goes through a copy of the caller's client that
+refuses a redirect from https to http and drops `Authorization` once a
+hop leaves the request's origin (its scheme, host and port), then asks
+the caller's own `CheckRedirect`. Go's client alone would send the
+credential to the same host on another port and over plain http. A
+path parameter that is itself a credential, such as a share link's
+token, is named in `Request.SecretPath`, and every error names it as
+`{token}`. A path segment of `.` or `..`, plain or percent-encoded, is
+refused before sending: `url.PathEscape` leaves dots alone, and a server
+or proxy that cleans the path would send the call to another route.
+
 The wait between attempts doubles from 500ms up to 30s, and is drawn at
 random from the upper half of that range so that many clients failing
 together do not retry together. A `Retry-After` header replaces the
 computed wait. A `Retry-After` longer than the longest backoff ends the
 retries and returns the error with `RetryAfter` set, so the caller decides
 whether to wait that long.
+
+A failure no repeat can mend is returned at once: a request that cannot
+be built, a certificate the client does not trust, and a redirect a
+`CheckRedirect` refused.
 
 A call whose context has no deadline is bounded by `DefaultTimeout`, 80
 seconds as in Stripe's SDK, or by `WithTimeout`, for the call and all of
@@ -594,22 +610,29 @@ events whose `id` is the sequence. `Config.Stream` reads the frames, and
 when the connection drops it reconnects with `Last-Event-ID` set to the
 last frame it delivered, so the caller sees every event once, in order,
 without writing reconnect code. A connection on which the server sent
-nothing counts against the retry limit; one on which it sent a frame, or
-only a comment such as a keepalive, resets the count, so a long stream
+nothing of an event stream counts against the retry limit; one on which
+it sent a frame, an id, or only a comment such as a keepalive, resets the
+count, so a long stream
 survives many drops spread over hours. The keepalive matters for a quiet
 stream: the API closes a stream when the token it was opened with expires,
 and a stream with no events for that long has sent only keepalives, yet it
 was being served, and connects again with a fresh token. A server that
 answers and closes without a byte, connection after connection, is the
-failure the limit is for. When the caller stops the
+failure the limit is for. An answer whose `Content-Type` is not
+`text/event-stream`, such as a proxy's sign-in page, ends the stream at
+once with an error that names the type. When the caller stops the
 loop, the stream's body is closed without reading what is left, since a
 live stream never ends on its own: draining it would wait for the next
 keepalive, or forever, and hold one of the streams the API allows a
 caller.
 
-A frame is read whole, up to `sse.MaxLine`, 16 MiB, twice the largest body
-the API takes. A larger one ends the stream with an error instead of a
-reconnect, which would only read it again.
+A frame is read whole, all its `data` lines together, up to `sse.MaxLine`,
+16 MiB, twice the largest body the API takes. A larger one ends the stream
+with an error instead of a reconnect, which would only read it again. The
+reader follows the HTML standard's event stream format: it drops a
+leading byte order mark, ends a line at a lone CR as at LF, and delivers
+no frame for an event without data, though its id still moves the resume
+point.
 
 Whether a frame ends the stream is the capability's knowledge, not the
 core's, so `Stream` takes a `done` predicate: `agents.StreamEvents` ends a
@@ -796,7 +819,9 @@ the organizations a person belongs to and the handles people claimed.
 `ListOrganizations` and `GetHandle` read them with the sign-in's access
 token, at the service's root rather than through discovery, and answer a
 redirect instead of following it, so that token goes to the sign-in
-service alone. The service answers its records' refusals as
+service alone. The token, device authorization, revocation and
+userinfo endpoints do the same, since their requests carry a refresh
+token, an authorization code or an access token. The service answers its records' refusals as
 `{"error", "message"}` rather than OAuth's `error_description`, and
 `Error` reads both.
 

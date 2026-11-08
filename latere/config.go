@@ -330,8 +330,11 @@ func parseBaseURL(raw string) (*url.URL, error) {
 	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, fmt.Errorf("%q is not an absolute http or https URL", raw)
 	}
-	if u.RawQuery != "" || u.Fragment != "" {
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return nil, fmt.Errorf("%q has a query or a fragment", raw)
+	}
+	if strings.Contains(strings.ToLower(u.RawPath), "%2f") {
+		return nil, fmt.Errorf("%q has an escaped slash (%%2F) in its path", raw)
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	return u, nil

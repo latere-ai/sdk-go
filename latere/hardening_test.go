@@ -5,6 +5,7 @@ package latere
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,5 +31,16 @@ func TestTransferTimeDoesNotOverflow(t *testing.T) {
 	}
 	if got, want := TransferTime(16<<20), 2*time.Minute; got != want {
 		t.Fatalf("TransferTime(16 MiB) = %v, want %v", got, want)
+	}
+}
+
+func TestABaseURLWithABareQuestionMarkOrAnEscapedSlashIsRefused(t *testing.T) {
+	for _, raw := range []string{"https://api.example.com?", "https://api.example.com/api?", "https://api.example.com/a%2Fb", "https://api.example.com/a%2fb"} {
+		if _, err := NewConfig(WithBaseURL(raw), WithTokenSource(StaticToken("t"))); err == nil || !strings.Contains(err.Error(), "WithBaseURL") {
+			t.Errorf("WithBaseURL(%q): err = %v, want a refusal naming WithBaseURL", raw, err)
+		}
+		if _, err := NewKeyTokens("pat_x", WithIssuer(raw)); err == nil || !strings.Contains(err.Error(), "WithIssuer") {
+			t.Errorf("WithIssuer(%q): err = %v, want a refusal naming WithIssuer", raw, err)
+		}
 	}
 }

@@ -516,3 +516,52 @@ func TestAFailedSaveKeepsTheRotatedRefreshToken(t *testing.T) {
 		t.Errorf("refresh tokens presented %s, want refresh_0,refresh_1", got)
 	}
 }
+
+func TestTheTokenCallsDoNotFollowARedirect(t *testing.T) {
+	got := make(chan string, 4)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.FormValue("refresh_token") + r.FormValue("token")
+		writeJSON(w, map[string]any{"access_token": "x", "expires_in": 60})
+	}))
+	defer other.Close()
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{
+			"authorization_endpoint": srv.URL + "/a", "token_endpoint": srv.URL + "/token?tenant=private",
+			"revocation_endpoint": srv.URL + "/revoke", "device_authorization_endpoint": srv.URL + "/device",
+		})
+	})
+	for _, path := range []string{"POST /token", "POST /revoke", "POST /device"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/steal", http.StatusTemporaryRedirect)
+		})
+	}
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	c := &Config{ClientID: "my-app", Issuer: srv.URL}
+	_, err := c.Refresh(t.Context(), "refresh_secret")
+	if err == nil || !strings.Contains(err.Error(), srv.URL+"/token") || strings.Contains(err.Error(), "tenant") {
+		t.Errorf("Refresh: %v", err)
+	}
+	if err := c.Revoke(t.Context(), "refresh_secret"); err == nil || !strings.Contains(err.Error(), srv.URL+"/revoke") {
+		t.Errorf("Revoke: %v", err)
+	}
+	if _, err := c.Device(t.Context(), func(DeviceCode) error { return nil }); err == nil || !strings.Contains(err.Error(), srv.URL+"/device") {
+		t.Errorf("Device: %v", err)
+	}
+	select {
+	case v := <-got:
+		t.Errorf("the redirected host received %q", v)
+	default:
+	}
+}
+
+func TestEndpointNameDropsTheQuery(t *testing.T) {
+	if got := endpointName("https://u:p@example.com/t?a=b#f"); got != "https://example.com/t" {
+		t.Errorf("endpointName = %q", got)
+	}
+	if got := endpointName("http://[::1"); got != "the endpoint" {
+		t.Errorf("endpointName of a bad address = %q", got)
+	}
+}

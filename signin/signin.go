@@ -260,7 +260,10 @@ func send(hc *http.Client, req *http.Request, out any) error {
 	return nil
 }
 
-// postForm sends form to endpoint and decodes the answer into out.
+// postForm sends form to endpoint and decodes the answer into out. It never
+// follows a redirect, which would carry the form, a refresh token or an
+// authorization code among its members, to another address: a redirect is
+// returned as an error that names the endpoint without its query.
 func (c *Config) postForm(ctx context.Context, endpoint string, form url.Values, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -268,7 +271,23 @@ func (c *Config) postForm(ctx context.Context, endpoint string, form url.Values,
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	return c.do(req, out)
+	err = send(c.held(), req, out)
+	var oe *Error
+	if errors.As(err, &oe) && oe.StatusCode/100 == 3 {
+		return fmt.Errorf("signin: %s answered with a redirect (%d), which is not followed: %w", endpointName(endpoint), oe.StatusCode, err)
+	}
+	return err
+}
+
+// endpointName returns endpoint without its query, fragment and
+// credentials, for an error message.
+func endpointName(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "the endpoint"
+	}
+	u.RawQuery, u.Fragment, u.User = "", "", nil
+	return u.String()
 }
 
 // tokenAnswer is the token endpoint's answer.

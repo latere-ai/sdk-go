@@ -194,3 +194,24 @@ func TestTokenExchangesRefuseARedirectFromHTTPSToHTTP(t *testing.T) {
 		t.Fatalf("err = %v, the plain host was reached: %v", err, reached.Load())
 	}
 }
+
+func TestAPathWithADotSegmentIsRefusedUnsent(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer srv.Close()
+	c, _ := testConfig(t, srv)
+	for _, p := range []string{"/v1/x/..", "/v1/./x", "/v1/x/%2e%2e/y", "/v1/%2E/y", "/v1/.%2e/y", "/v1/%2e./y", "/.."} {
+		err := c.Do(t.Context(), &Request{Method: "GET", Path: p}, nil)
+		if err == nil || !strings.Contains(err.Error(), "may not be . or ..") {
+			t.Errorf("%s: err = %v, want a refusal", p, err)
+		}
+	}
+	for _, p := range []string{"/v1/x/...", "/v1/a.b/..c", "/v1/%252e%252e/y"} {
+		if err := c.Do(t.Context(), &Request{Method: "GET", Path: p}, nil); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if calls.Load() != 3 {
+		t.Errorf("%d requests arrived, want 3", calls.Load())
+	}
+}

@@ -28,7 +28,10 @@ type Request struct {
 	// Method is the HTTP method, such as http.MethodGet.
 	Method string
 	// Path is the endpoint's path from the base URL, such as
-	// "/v1/agents/sessions". Escape path parameters with url.PathEscape.
+	// "/v1/agents/sessions". Escape path parameters with url.PathEscape,
+	// which leaves "." and ".." as they are; a request with such a segment,
+	// plain or percent-encoded, is refused before it is sent, so an id may
+	// not be "." or "..".
 	Path string
 	// Query holds the query parameters.
 	Query url.Values
@@ -619,6 +622,11 @@ func (c *Config) url(r *Request) (string, error) {
 	}
 	if !strings.HasPrefix(r.Path, "/") || strings.ContainsAny(r.Path, "?#") {
 		return "", fmt.Errorf("latere: the path %q does not start with / or holds a query or a fragment", r.Path)
+	}
+	for seg := range strings.SplitSeq(r.Path, "/") {
+		if dec, err := url.PathUnescape(seg); err == nil && (dec == "." || dec == "..") {
+			return "", fmt.Errorf("latere: the path %q has a %q segment; an id may not be . or ..", r.Path, dec)
+		}
 	}
 	s := c.baseURL.String() + r.Path
 	if q := r.Query.Encode(); q != "" {

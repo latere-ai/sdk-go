@@ -6,6 +6,8 @@ package latere
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -299,7 +301,7 @@ func (c *Config) send(ctx context.Context, r *Request) (*http.Response, error) {
 			if ctx.Err() != nil {
 				return nil, fmt.Errorf("latere: %s %s: %w", r.Method, where, context.Cause(ctx))
 			}
-			if !repeatable || attempt >= c.maxRetries || !temporary(err) {
+			if !repeatable || attempt >= c.maxRetries || !temporary(err) || permanent(err) {
 				return nil, fmt.Errorf("latere: %s %s: %w", r.Method, where, err)
 			}
 			if err := c.sleep(ctx, c.backoff(attempt)); err != nil {
@@ -463,7 +465,8 @@ func (c *Config) attempt(ctx context.Context, r *Request, target string, body []
 	}
 	req, err := http.NewRequestWithContext(ctx, r.Method, target, reader)
 	if err != nil {
-		return nil, err
+		// Sending the request again would build it the same way.
+		return nil, &permanentError{err}
 	}
 	if r.Content != nil {
 		// A section reader is not one of the readers a request takes its
@@ -511,11 +514,36 @@ func (c *Config) attempt(ctx context.Context, r *Request, target string, body []
 	resp, err := client.Do(req)
 	if err != nil {
 		c.redactError(r, err)
+		if resp != nil {
+			// The client returns the last response with its body closed
+			// when CheckRedirect refuses a redirect; sending the request
+			// again would meet the same redirect.
+			err = &permanentError{err}
+		}
 	}
 	if c.hooks.AfterResponse != nil {
 		c.hooks.AfterResponse(req, resp, err, time.Since(start))
 	}
 	return resp, err
+}
+
+// A permanentError is a failure that sending the request again would meet
+// again: a request that cannot be built, or a redirect that was refused.
+type permanentError struct{ err error }
+
+func (e *permanentError) Error() string { return e.err.Error() }
+func (e *permanentError) Unwrap() error { return e.err }
+
+// permanent reports whether sending the request again cannot help: the
+// request could not be built, a redirect was refused, or the server's
+// certificate failed verification.
+func permanent(err error) bool {
+	var pe *permanentError
+	var cv *tls.CertificateVerificationError
+	var ua x509.UnknownAuthorityError
+	var he x509.HostnameError
+	var ci x509.CertificateInvalidError
+	return errors.As(err, &pe) || errors.As(err, &cv) || errors.As(err, &ua) || errors.As(err, &he) || errors.As(err, &ci)
 }
 
 // url joins the base URL, r's path and its query. The path is already

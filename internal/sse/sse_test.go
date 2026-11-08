@@ -133,7 +133,7 @@ func TestReaderFollowsTheStandardsLineEndsAndBOM(t *testing.T) {
 	if f, err = rd.Next(); err != nil || string(f.Data) != "x" {
 		t.Fatalf("one-byte reads: %+v, %v", f, err)
 	}
-	if _, err = rd.Next(); err != io.EOF {
+	if _, err = rd.Next(); !errors.Is(err, io.EOF) {
 		t.Fatalf("after the frame: %v, want io.EOF", err)
 	}
 }

@@ -204,7 +204,7 @@ func TestAPathWithADotSegmentIsRefusedUnsent(t *testing.T) {
 	c, _ := testConfig(t, srv)
 	for _, p := range []string{"/v1/x/..", "/v1/./x", "/v1/x/%2e%2e/y", "/v1/%2E/y", "/v1/.%2e/y", "/v1/%2e./y", "/.."} {
 		err := c.Do(t.Context(), &Request{Method: "GET", Path: p}, nil)
-		if err == nil || !strings.Contains(err.Error(), "may not be . or ..") {
+		if err == nil || !strings.Contains(err.Error(), "no id may be a dot segment") {
 			t.Errorf("%s: err = %v, want a refusal", p, err)
 		}
 	}

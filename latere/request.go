@@ -643,7 +643,7 @@ func (c *Config) url(r *Request) (string, error) {
 	}
 	for seg := range strings.SplitSeq(r.Path, "/") {
 		if dec, err := url.PathUnescape(seg); err == nil && (dec == "." || dec == "..") {
-			return "", fmt.Errorf("latere: the path %q has a %q segment; an id may not be . or ..", c.where(r), dec)
+			return "", fmt.Errorf("latere: the path %q has a %q segment, and no id may be a dot segment", c.where(r), dec)
 		}
 	}
 	s := c.baseURL.String() + r.Path

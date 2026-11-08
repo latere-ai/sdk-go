@@ -6,11 +6,15 @@ package memory_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"latere.ai/x/sdk-go/latere"
 	"latere.ai/x/sdk-go/memory"
@@ -153,5 +157,66 @@ func TestExportMemoryRefusalsAndNames(t *testing.T) {
 		if err := e.Close(); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// serveCut serves the start of a zip as a chunked answer, then resets the
+// connection.
+func serveCut(t *testing.T) *memory.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nPK\x03\x04x\r\n")
+		_ = buf.Flush()
+		if tc, ok := conn.(*net.TCPConn); ok {
+			_ = tc.SetLinger(0)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg, err := latere.NewConfig(latere.WithBaseURL(srv.URL), latere.WithTokenSource(latere.StaticToken("tok")),
+		latere.WithBackoff(time.Millisecond, time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return memory.New(cfg)
+}
+
+func TestAnExportCutByTheConnectionIsIncomplete(t *testing.T) {
+	e, err := serveCut(t).ExportMemory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	_, err = io.Copy(io.Discard, e)
+	if !errors.Is(err, memory.ErrExportIncomplete) {
+		t.Fatalf("a cut connection ended the copy with %v, not ErrExportIncomplete", err)
+	}
+	if err.Error() == memory.ErrExportIncomplete.Error() {
+		t.Errorf("the error %q does not carry the cause", err)
+	}
+}
+
+func TestAnExportEndedByItsContextIsNotIncomplete(t *testing.T) {
+	c, _ := fakeAPI(t, 0, func(w http.ResponseWriter, r *http.Request, _ int) {
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("PK\x03\x04"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	e, err := c.ExportMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	cancel()
+	_, err = io.Copy(io.Discard, e)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, memory.ErrExportIncomplete) {
+		t.Errorf("a canceled context ended the copy with %v", err)
 	}
 }

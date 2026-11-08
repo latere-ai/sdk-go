@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -17,9 +18,9 @@ import (
 )
 
 // ErrExportIncomplete is what an Export's Read returns in place of io.EOF
-// when the zip ended before its end record: the API stopped the export
-// partway, after it had begun to answer, and what was read is not the
-// whole of it. Ask for the export again.
+// when the zip ended before its end record, or the connection broke before
+// it: the export stopped partway, after it had begun to answer, and what
+// was read is not the whole of it. Ask for the export again.
 var ErrExportIncomplete = errors.New("memory: the export stopped before the end of its zip")
 
 // The parts of a zip's end record, which closes every zip: a signature,
@@ -43,15 +44,25 @@ type Export struct {
 }
 
 // Read reads the next bytes of the zip. At the end of a zip that has its
-// end record it returns io.EOF, and at the end of one cut short an error
-// matching ErrExportIncomplete.
+// end record it returns io.EOF. At the end of one cut short, or when the
+// connection breaks before the end (a reset, io.ErrUnexpectedEOF), it
+// returns an error matching ErrExportIncomplete; a break also matches its
+// cause. The end of ctx is not a break: Read returns that error as it is.
 func (e *Export) Read(p []byte) (int, error) {
 	n, err := e.body.Read(p)
 	e.track(p[:n])
-	if err == io.EOF && !zipEnds(e.tail) {
-		return n, ErrExportIncomplete
+	switch {
+	case err == nil:
+		return n, nil
+	case err == io.EOF:
+		if !zipEnds(e.tail) {
+			return n, ErrExportIncomplete
+		}
+		return n, io.EOF
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return n, err
 	}
-	return n, err
+	return n, fmt.Errorf("%w: %w", ErrExportIncomplete, err)
 }
 
 // Close ends the read and releases its connection.
@@ -110,8 +121,9 @@ func exportName(h http.Header) string {
 // copies it where it goes and closes it.
 //
 // The API answers the zip as it reads the memories, so an export can stop
-// after it has begun: Read then returns an error matching
-// ErrExportIncomplete in place of io.EOF, and the program asks again. An
+// after it has begun, and so can its connection: Read then returns an
+// error matching ErrExportIncomplete in place of io.EOF, and the program
+// asks again. An
 // export is retried while it connects, as every read is; once its bytes
 // arrive, reading them is the caller's, for as long as ctx allows.
 func (c *Client) ExportMemory(ctx context.Context) (*Export, error) {

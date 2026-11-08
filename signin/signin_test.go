@@ -475,3 +475,44 @@ func TestSwitchOrganization(t *testing.T) {
 		t.Error("a switch with an empty refresh token was sent")
 	}
 }
+
+func TestAFailedSaveKeepsTheRotatedRefreshToken(t *testing.T) {
+	var mu sync.Mutex
+	var presented []string
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"authorization_endpoint": srv.URL + "/a", "token_endpoint": srv.URL + "/token"})
+	})
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		rt := r.FormValue("refresh_token")
+		presented = append(presented, rt)
+		if len(presented) > 1 && rt == "refresh_0" {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "spent")
+			return
+		}
+		writeJSON(w, map[string]any{"access_token": "a_1", "refresh_token": "refresh_1", "expires_in": 3600})
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	c := &Config{ClientID: "my-app", Issuer: srv.URL}
+	boom := errors.New("keychain locked")
+	src := c.TokenSource(&Token{AccessToken: "old", RefreshToken: "refresh_0", Expiry: time.Now().Add(-time.Minute)},
+		func(context.Context, *Token) error { return boom })
+	if _, err := src.Token(t.Context()); !errors.Is(err, boom) {
+		t.Fatalf("first call: %v", err)
+	}
+	tok, err := src.Token(t.Context())
+	if err != nil || tok.Value != "a_1" {
+		t.Errorf("second call after the failed save: %+v, %v (presented %v)", tok, err, presented)
+	}
+	src.(interface{ Reset() }).Reset()
+	if _, err := src.Token(t.Context()); !errors.Is(err, boom) {
+		t.Errorf("a later refresh: %v", err)
+	}
+	if got := strings.Join(presented, ","); got != "refresh_0,refresh_1" {
+		t.Errorf("refresh tokens presented %s, want refresh_0,refresh_1", got)
+	}
+}

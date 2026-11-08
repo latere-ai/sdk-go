@@ -355,8 +355,11 @@ func (c *Config) SwitchOrganization(ctx context.Context, refreshToken, orgID str
 // refreshes it with the refresh token shortly before it expires, one
 // refresh at a time however many requests wait. save, which may be nil, is
 // called with every refreshed token before the token is used, so your
-// program can store the newest refresh token; a save that fails fails the
-// request that caused the refresh.
+// program can store the newest refresh token. A save that fails fails the
+// request that caused the refresh, but the source keeps the refreshed token
+// and its new refresh token: the next call uses them, and save is not
+// called again for that token, so a program whose save failed should store
+// the token by another means or sign in again before it exits.
 func (c *Config) TokenSource(tok *Token, save func(context.Context, *Token) error) latere.TokenSource {
 	r := &refresher{cfg: c, save: save}
 	if tok != nil {
@@ -409,14 +412,17 @@ func (r *refresher) next(ctx context.Context) (latere.Token, error) {
 	if err != nil {
 		return latere.Token{}, err
 	}
+	// The service has spent the old refresh token, so the new one is kept
+	// before save runs: a failing save must not make the next refresh
+	// present the spent token.
+	r.mu.Lock()
+	r.current, r.stale = *t, false
+	r.mu.Unlock()
 	if r.save != nil {
 		if err := r.save(ctx, t); err != nil {
 			return latere.Token{}, fmt.Errorf("signin: saving the refreshed token: %w", err)
 		}
 	}
-	r.mu.Lock()
-	r.current, r.stale = *t, false
-	r.mu.Unlock()
 	return latere.Token{Value: t.AccessToken, Expiry: t.Expiry}, nil
 }
 

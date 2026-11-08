@@ -279,3 +279,44 @@ func TestNewStream(t *testing.T) {
 		t.Errorf("a stream with nothing to close: %v", err)
 	}
 }
+
+func TestStreamTakesTheKindOfAnUnnamedFrameFromItsData(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"text_delta\",\"index\":0,\"delta\":\"hi\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"ping\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"message_stop\",\"index\":0}\n\n")
+	})
+	s, err := c.Stream(t.Context(), &llm.Request{Model: "a/b", Messages: []llm.Message{llm.UserText("hi")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got []llm.EventType
+	for ev, err := range s.Events() {
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		got = append(got, ev.Type)
+	}
+	if want := []llm.EventType{llm.EventTextDelta, llm.EventMessageStop}; !slices.Equal(got, want) {
+		t.Errorf("events = %v, want %v", got, want)
+	}
+}
+
+func TestStreamWithAnUnnamedFrameThatIsNotJSONIsAnError(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: nope\n\n")
+	})
+	s, err := c.Stream(t.Context(), &llm.Request{Model: "a/b", Messages: []llm.Message{llm.UserText("hi")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, err := range s.Events() {
+		if err == nil || !strings.Contains(err.Error(), "decoding") {
+			t.Errorf("err = %v, want a decoding error", err)
+		}
+	}
+}

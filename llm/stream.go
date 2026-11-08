@@ -164,18 +164,27 @@ func readEvents(ctx context.Context, body io.Reader, requestID string, yield fun
 			yield(Event{}, streamError(f.Data, requestID))
 			return
 		}
-		if !knownEvent(EventType(f.Event)) {
+		if f.Event != "" && !knownEvent(EventType(f.Event)) {
 			continue
 		}
 		var ev Event
 		if err := json.Unmarshal(f.Data, &ev, modelJSON); err != nil {
-			yield(Event{}, fmt.Errorf("llm: decoding a %s event: %w", f.Event, err))
+			name := f.Event
+			if name == "" {
+				name = "unnamed"
+			}
+			yield(Event{}, fmt.Errorf("llm: decoding a %s event: %w", name, err))
 			return
 		}
 		if ev.Type == "" {
 			// The frame's event name is its type, when the data leaves it
 			// out.
 			ev.Type = EventType(f.Event)
+		}
+		if !knownEvent(ev.Type) {
+			// A frame with no event name takes its kind from its data; one
+			// of a kind this client does not know is skipped.
+			continue
 		}
 		if !yield(ev, nil) || ev.Type == EventMessageStop {
 			return

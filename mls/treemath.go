@@ -62,8 +62,13 @@ func sibling(x uint32) uint32 {
 	return left(p)
 }
 
-// directPath returns the ancestors of x from its parent to the root.
+// directPath returns the ancestors of x from its parent to the root, and
+// none for a node outside a tree of n leaves, which has no path to the
+// root.
 func directPath(x, n uint32) []uint32 {
+	if x >= nodeWidth(n) {
+		return nil
+	}
 	r := root(n)
 	var d []uint32
 	for x != r {

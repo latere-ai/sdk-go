@@ -454,6 +454,9 @@ func (p *publicState) stagePublic(cfg *Config, pending []pendingProposal, a *aut
 	if committer.typ != senderMember && committer.typ != senderNewMemberCommit {
 		return nil, commitErr("a commit from sender type %d", committer.typ)
 	}
+	if committer.typ == senderMember && p.tree.leaf(committer.index) == nil {
+		return nil, commitErr("a commit from leaf %d, which holds no member", committer.index)
+	}
 	props, err := resolveProposals(pending, committer, c)
 	if err != nil {
 		return nil, err
@@ -771,6 +774,9 @@ func (g *Group) Commit(opts CommitOptions) (*StagedCommit, error) {
 	}
 	tree := app.tree
 	own := g.tree.leaf(g.priv.leaf)
+	if own == nil {
+		return nil, fmt.Errorf("mls: this member's leaf %d is not in the tree", g.priv.leaf)
+	}
 	tmpl := leafTemplate{
 		signatureKey: own.signatureKey,
 		credential:   own.credential,

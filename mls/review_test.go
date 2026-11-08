@@ -6,7 +6,9 @@ package mls
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -442,5 +444,230 @@ func TestSmallOrderSignatureKey(t *testing.T) {
 	forged := encode((&mlsMessage{wireFormat: WireFormatKeyPackage, keyPackage: &kp}).marshal)
 	if _, err := ParseKeyPackage(forged); err == nil {
 		t.Error("a key package of the identity point's key, signed by no one, was taken")
+	}
+}
+
+// alias is the leaf index that wraps onto leaf when a leaf index is
+// doubled into a node index in uint32.
+func alias(leaf uint32) uint32 { return leaf | 1<<31 }
+
+// noPanic runs f and turns a panic into a test failure.
+func noPanic(t *testing.T, what string, f func() error) error {
+	t.Helper()
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("panic: %v", r)
+				t.Errorf("%s panicked: %v", what, r)
+			}
+		}()
+		err = f()
+	}()
+	return err
+}
+
+// wantErrContaining fails unless err is not nil and mentions want.
+func wantErrContaining(t *testing.T, what string, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("%s: error %v, want one mentioning %q", what, err, want)
+	}
+}
+
+// A leaf index past the tree names no member, whichever way it overshoots:
+// a leaf past the last one, or an index of 2^31 or more, which would
+// double onto the node of a smaller leaf.
+func TestALeafIndexPastTheTreeNamesNoMember(t *testing.T) {
+	alice, bob := pair(t, Config{})
+	n := alice.group.tree.numLeaves()
+	for _, i := range []uint32{n, n + 1, alias(0), alias(1), 1 << 31, ^uint32(0)} {
+		if m, ok := alice.group.Member(i); ok {
+			t.Errorf("Member(%d) found %q", i, m.Credential.Identity)
+		}
+		if l := alice.group.tree.leaf(i); l != nil {
+			t.Errorf("tree.leaf(%d) returned a leaf", i)
+		}
+		if _, err := alice.group.ProposeRemove(i, nil); err == nil {
+			t.Errorf("ProposeRemove(%d) accepted a leaf the tree does not have", i)
+		}
+	}
+	for _, x := range []uint32{nodeWidth(n), nodeWidth(n) + 1, 1 << 31, ^uint32(0)} {
+		if p := directPath(x, n); len(p) != 0 {
+			t.Errorf("directPath of node %d, outside the tree, is %v", x, p)
+		}
+	}
+	if _, ok := alice.group.Member(bob.group.Leaf()); !ok {
+		t.Error("Member does not find a member at its real leaf")
+	}
+}
+
+// A member cannot commit its own removal by naming its leaf as the alias
+// of it (RFC 9420, Section 12.2), and a commit that names another member's
+// alias is refused by the members it reaches and by a delivery service,
+// without a panic.
+func TestACommitCannotRemoveThroughALeafAlias(t *testing.T) {
+	cfg := Config{PublicHandshake: true}
+	alice, bob, carol := trio(t, cfg)
+	gi, err := alice.group.GroupInfo(GroupInfoOptions{RatchetTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := NewPublicGroup(gi, JoinOptions{}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.group.Commit(CommitOptions{Remove: []uint32{alias(bob.group.Leaf())}}); err == nil {
+		t.Error("Commit removed the committer through the alias of its leaf")
+	}
+	if _, err := bob.group.Commit(CommitOptions{Remove: []uint32{alias(carol.group.Leaf())}}); err == nil {
+		t.Error("Commit removed a member through the alias of its leaf")
+	}
+
+	// A modified client sends the commit anyway.
+	g := bob.group
+	msg, err := g.protect(&authenticatedContent{wireFormat: WireFormatPublicMessage, content: framedContent{
+		groupID: g.ctx.groupID, epoch: g.ctx.epoch, sender: sender{typ: senderMember, index: g.priv.leaf},
+		contentType: contentCommit,
+		commit: &commit{proposals: []proposalOrRef{
+			{proposal: &proposal{typ: proposalRemove, remove: alias(carol.group.Leaf())}},
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, process := range map[string]func([]byte) (*Message, error){
+		"alice": alice.group.Process, "carol": carol.group.Process, "PublicGroup": ds.Process,
+	} {
+		var m *Message
+		err := noPanic(t, name+" Process", func() error {
+			var err error
+			m, err = process(msg)
+			return err
+		})
+		wantErrContaining(t, name, err, "holds no member")
+		if m != nil && m.Commit != nil && m.Commit.Changes().RemovesSelf {
+			t.Errorf("%s: the alias of carol's leaf removes carol", name)
+		}
+	}
+	if _, err := carol.group.Encrypt([]byte("still a member"), nil); err != nil {
+		t.Errorf("carol after the refused commit: %v", err)
+	}
+}
+
+// An external sender, such as a delivery service, proposes removing a
+// member under its leaf and under the alias of it. Only the first becomes
+// pending, so the next commit with IncludePending goes through.
+func TestAnExternalRemoveOfALeafAliasIsRefused(t *testing.T) {
+	dsKey, err := GenerateSignatureKey(testSuite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{PublicHandshake: true}
+	alice, bob, carol := newClient(t, testSuite, "alice"), newClient(t, testSuite, "bob"), newClient(t, testSuite, "carol")
+	alice.group, err = CreateGroup(randomID(t), alice.signer, alice.cred, CreateOptions{Extensions: []Extension{
+		ExternalSendersExtension([]ExternalSender{{SignatureKey: dsKey.PublicKey(), Credential: BasicCredential([]byte("ds"))}}),
+	}}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := alice.group.Commit(CommitOptions{Add: []*KeyPackage{bob.kp, carol.kp}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.group.Merge(sc); err != nil {
+		t.Fatal(err)
+	}
+	g := alice.group
+	for _, leaf := range []uint32{1, alias(1)} {
+		msg, err := ProposeExternalRemove(dsKey, g.GroupID(), g.Epoch(), 0, leaf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = g.Process(msg)
+		switch {
+		case leaf == 1 && err != nil:
+			t.Fatal(err)
+		case leaf != 1 && err == nil:
+			t.Errorf("an external remove of leaf %d became pending", leaf)
+		}
+	}
+	var staged *StagedCommit
+	err = noPanic(t, "Commit", func() error {
+		var err error
+		staged, err = g.Commit(CommitOptions{IncludePending: true})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := staged.Changes().Removed; len(got) != 1 || got[0].Leaf != 1 {
+		t.Errorf("the commit removed %v, want leaf 1 only", got)
+	}
+}
+
+// A member whose leaf is the alias of its real leaf cannot commit, and a
+// public commit sent from the alias of a leaf is refused by every member
+// and by a delivery service, so no leaf is ever signed over the alias.
+func TestACommitFromALeafAliasIsRefused(t *testing.T) {
+	cfg := Config{PublicHandshake: true}
+	alice, bob := pair(t, cfg)
+	gi, err := alice.group.GroupInfo(GroupInfoOptions{RatchetTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := NewPublicGroup(gi, JoinOptions{}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := bob.group.Leaf()
+
+	// A modified client sends a commit as the alias of its leaf.
+	g := bob.group
+	msg, err := g.protect(&authenticatedContent{wireFormat: WireFormatPublicMessage, content: framedContent{
+		groupID: g.ctx.groupID, epoch: g.ctx.epoch, sender: sender{typ: senderMember, index: alias(own)},
+		contentType: contentCommit, commit: &commit{},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, process := range map[string]func([]byte) (*Message, error){"alice": alice.group.Process, "PublicGroup": ds.Process} {
+		_, err := process(msg)
+		wantErrContaining(t, name, err, "no member at sender leaf")
+	}
+
+	// Its own Commit has no leaf to sign for.
+	bob.group.priv.leaf = alias(own)
+	err = noPanic(t, "Commit", func() error { _, err := bob.group.Commit(CommitOptions{}); return err })
+	if err == nil {
+		t.Errorf("Commit made a commit from leaf %d, which the tree does not have", alias(own))
+	}
+}
+
+// Unmerged leaves in a tree that has not been checked yet may name a leaf
+// past the tree; the parent hash check goes on without indexing past it
+// and the unmerged leaf check refuses the tree.
+func TestUnmergedLeafPastTheTreeIsRefused(t *testing.T) {
+	_, _, carol := trio(t, Config{})
+	tree := carol.group.tree.clone()
+	var p uint32
+	for x := uint32(1); x < uint32(len(tree.nodes)); x += 2 {
+		if tree.nodes[x].parent != nil {
+			p = x
+			break
+		}
+	}
+	if p == 0 {
+		t.Fatal("the tree has no parent node")
+	}
+	for _, l := range []uint32{tree.numLeaves(), 1000, alias(0)} {
+		tree.nodes[p].parent.unmergedLeaves = []uint32{l}
+		noPanic(t, fmt.Sprintf("verifyParentHashes with unmerged leaf %d", l), func() error {
+			_ = tree.verifyParentHashes(carol.group.s) // the error is the unmerged check's to report
+			return nil
+		})
+		if err := tree.verifyUnmergedLeaves(); err == nil {
+			t.Errorf("an unmerged leaf %d past the tree is accepted", l)
+		}
 	}
 }

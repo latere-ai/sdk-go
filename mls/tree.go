@@ -50,12 +50,14 @@ func newTree(l *leafNode) *ratchetTree {
 
 func (t *ratchetTree) numLeaves() uint32 { return uint32(len(t.nodes)+1) / 2 }
 
+// leaf returns the leaf at index i, nil when it is blank or past the
+// tree. The check is on the leaf index: doubling an index of 2^31 or
+// more wraps in uint32 onto the node of a smaller leaf.
 func (t *ratchetTree) leaf(i uint32) *leafNode {
-	x := leafNodeIndex(i)
-	if x >= uint32(len(t.nodes)) {
+	if i >= t.numLeaves() {
 		return nil
 	}
-	return t.nodes[x].leaf
+	return t.nodes[leafNodeIndex(i)].leaf
 }
 
 // clone copies the tree so a staged change leaves the original intact.
@@ -172,7 +174,9 @@ func (t *ratchetTree) resolution(x uint32, exclude []uint32) []uint32 {
 	}
 	res := []uint32{x}
 	for _, l := range n.parent.unmergedLeaves {
-		if !slices.Contains(exclude, l) {
+		// A list from a tree not yet checked may name a leaf past the
+		// tree; verifyUnmergedLeaves refuses it.
+		if l < t.numLeaves() && !slices.Contains(exclude, l) {
 			res = append(res, leafNodeIndex(l))
 		}
 	}

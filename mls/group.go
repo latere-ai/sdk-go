@@ -329,7 +329,8 @@ func (p *publicState) members() []Member {
 	return out
 }
 
-// Member returns the member at a leaf.
+// Member returns the member at a leaf, and false for a blank leaf or an
+// index past the group's tree.
 func (g *Group) Member(leaf uint32) (Member, bool) {
 	l := g.tree.leaf(leaf)
 	if l == nil {
@@ -599,7 +600,8 @@ func (g *Group) handshakeWireFormat() WireFormat {
 }
 
 // ProposeRemove proposes removing the member at a leaf, such as this
-// member's own to leave the group, which another member then commits.
+// member's own to leave the group, which another member then commits. It
+// returns an error for a blank leaf or an index past the group's tree.
 func (g *Group) ProposeRemove(leaf uint32, authenticatedData []byte) ([]byte, error) {
 	if g.status != statusActive {
 		return nil, ErrInactive

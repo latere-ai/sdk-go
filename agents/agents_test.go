@@ -783,3 +783,21 @@ func TestAWakeAndATurnsOutcomeAreRead(t *testing.T) {
 		t.Errorf("read the message as %+v, its wake %+v", m, m.Wake)
 	}
 }
+
+// A file of no bytes is sent with an empty data member, so the API hears
+// of a file that holds none of its bytes rather than a file naming nothing.
+func TestAnAttachmentOfNoBytesIsSentWithEmptyData(t *testing.T) {
+	s, calls := fakeAPI(t, map[string]string{"POST /v1/agents/sessions/ses_1/events": event})
+	_, err := s.SendMessage(t.Context(), "ses_1", &agents.SendMessageParams{Attachments: []agents.NewAttachment{{Name: "empty.txt", Data: []byte{}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := (*calls)[0].Body["payload"].(map[string]any)
+	atts, _ := payload["attachments"].([]any)
+	if len(atts) != 1 {
+		t.Fatalf("attachments: %v", payload)
+	}
+	if data, ok := atts[0].(map[string]any)["data"]; !ok || data != "" {
+		t.Errorf("the attachment %v was sent without an empty data member", atts[0])
+	}
+}

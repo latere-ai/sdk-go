@@ -597,8 +597,9 @@ type NewAttachment struct {
 	// when it is empty. A Source's type is the one Storage keeps, so a
 	// file with a Source names none.
 	MediaType string `json:"media_type,omitempty"`
-	// Data is the file's bytes, at most MaxAttachmentBytes.
-	Data []byte `json:"data,omitempty"`
+	// Data is the file's bytes, at most MaxAttachmentBytes. An empty,
+	// non-nil slice is a file of no bytes and is sent as one.
+	Data []byte `json:"data,omitzero"`
 	// Source names a file of the sender's Storage, at most MaxSourceBytes:
 	// how a file too large for Data goes, once it is uploaded.
 	Source *AttachmentSource `json:"source,omitzero"`

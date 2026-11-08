@@ -188,3 +188,38 @@ func TestEndpointsAreInTheDocument(t *testing.T) {
 		}
 	}
 }
+
+// The members of the auth an update sends are the members the edit schema
+// takes, at the top and inside client.
+func TestAnUpdatesAuthFitsTheEditSchema(t *testing.T) {
+	auth := loadDocument(t).Components.Schemas["EditConnector"].Properties["auth"]
+	if auth == nil {
+		t.Fatal("EditConnector has no auth")
+	}
+	c, calls := fakeAPI(t, map[string]string{"PATCH /v1/connections/connectors/notes": connector})
+	if _, err := c.UpdateConnector(t.Context(), "notes", &connections.UpdateConnectorParams{
+		Auth: &connections.NewConnectorAuth{
+			Type: connections.AuthOAuth, Scopes: []string{"read"}, Hint: "h", Inject: &connections.Inject{Header: "X", Format: "{value}"},
+			Client: &connections.ConnectorClient{ID: "id", Secret: "a-secret"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sent, _ := (*calls)[0].Body["auth"].(map[string]any)
+	if len(sent) == 0 {
+		t.Fatal("no auth was sent")
+	}
+	for k, v := range sent {
+		member, ok := auth.Properties[k]
+		if !ok {
+			t.Errorf("the update sends auth.%s, which the schema does not define", k)
+			continue
+		}
+		inner, _ := v.(map[string]any)
+		for k2 := range inner {
+			if _, ok := member.Properties[k2]; !ok {
+				t.Errorf("the update sends auth.%s.%s, which the schema does not define", k, k2)
+			}
+		}
+	}
+}

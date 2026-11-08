@@ -370,3 +370,28 @@ func TestCallsReturnTheAPIsRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUpdateSendsOnlyWhatTheEditTakesInAuth(t *testing.T) {
+	c, calls := fakeAPI(t, map[string]string{"PATCH /v1/connections/connectors/notes": connector})
+	if _, err := c.UpdateConnector(t.Context(), "notes", &connections.UpdateConnectorParams{
+		Auth: &connections.NewConnectorAuth{Scopes: []string{"read"}, Hint: "get a key", Inject: &connections.Inject{Header: "X-Key", Format: "{value}"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, _ := (*calls)[0].Body["auth"].(map[string]any)
+	if len(auth) != 1 || auth["scopes"] == nil {
+		t.Errorf("an update of the scopes sent auth %v", auth)
+	}
+	if _, err := c.UpdateConnector(t.Context(), "notes", &connections.UpdateConnectorParams{
+		Auth: &connections.NewConnectorAuth{Type: connections.AuthOAuth, Client: &connections.ConnectorClient{ID: "id", Secret: "a-secret"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auth, _ = (*calls)[1].Body["auth"].(map[string]any)
+	if auth["type"] != "oauth" || auth["client"] == nil || len(auth) != 2 {
+		t.Errorf("an update of the client sent auth %v", auth)
+	}
+	if _, err := c.UpdateConnector(t.Context(), "notes", &connections.UpdateConnectorParams{Auth: &connections.NewConnectorAuth{}}); err == nil {
+		t.Error("an update with an empty auth and nothing else succeeded")
+	}
+}

@@ -918,10 +918,34 @@ type UpdateConnectorParams struct {
 	Icon string
 	// Disabled turns the server off or on again.
 	Disabled *bool
-	// Auth replaces how a person gives access.
+	// Auth changes how a person gives access. An update sends only the
+	// Scopes the next sign-in asks for and the Client, and the Type when it
+	// is set; Hint and Inject are not sent, because an edit does not take
+	// them. The type cannot change: set it only to the connector's own
+	// type, since the service refuses another value.
 	Auth *NewConnectorAuth
 	// Tools replaces which tools are read-only or hidden.
 	Tools *ToolMarks
+}
+
+// editAuth returns the members of auth that an edit takes: client, scopes
+// and, when it is set, type. The edit schema refuses any other member, so
+// Hint and Inject are left out.
+func editAuth(auth *NewConnectorAuth) map[string]any {
+	out := map[string]any{}
+	if auth == nil {
+		return out
+	}
+	if auth.Type != "" {
+		out["type"] = auth.Type
+	}
+	if auth.Scopes != nil {
+		out["scopes"] = auth.Scopes
+	}
+	if auth.Client != nil {
+		out["client"] = auth.Client
+	}
+	return out
 }
 
 // UpdateConnector changes the added server ref names, by its name or id,
@@ -944,8 +968,8 @@ func (c *Client) UpdateConnector(ctx context.Context, ref string, params *Update
 		if params.Disabled != nil {
 			body["disabled"] = *params.Disabled
 		}
-		if params.Auth != nil {
-			body["auth"] = params.Auth
+		if auth := editAuth(params.Auth); len(auth) > 0 {
+			body["auth"] = auth
 		}
 		if params.Tools != nil {
 			body["tools"] = params.Tools

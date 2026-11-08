@@ -676,7 +676,10 @@ type RunRoutineParams struct {
 // that starts from a link or an email one matching
 // ErrRoutineStartsOnArrival, without firing. A routine paused elsewhere
 // since it was read is refused by the API with an error matching both
-// ErrRoutinePaused and latere.ErrConflict. A run whose session failed to
+// ErrRoutinePaused and latere.ErrConflict: the API's 409 with the code
+// "conflict". Its 409 with the code "idempotency_conflict", a key used
+// again with another body or while the first run is still being answered,
+// matches latere.ErrConflict alone. A run whose session failed to
 // start returns the firing and the API's error, as FireTrigger does.
 //
 // RunRoutine is sent once, never again after a failure, as FireTrigger
@@ -698,8 +701,9 @@ func (c *Client) RunRoutine(ctx context.Context, agent, name string, params *Run
 	}
 	fired, err := c.FireTrigger(ctx, name, fire)
 	var apiErr *latere.Error
-	if err != nil && fired == nil && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
-		// The API refuses a firing of a suspended trigger as a conflict.
+	if err != nil && fired == nil && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict && apiErr.Code == "conflict" {
+		// The API refuses a firing of a suspended trigger with the code
+		// "conflict"; "idempotency_conflict" is a key in use.
 		return nil, &codeError{err: apiErr, sentinel: ErrRoutinePaused}
 	}
 	return fired, err

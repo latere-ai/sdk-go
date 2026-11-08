@@ -733,6 +733,18 @@ func TestAPausedRoutineDoesNotRun(t *testing.T) {
 	}
 }
 
+// A repeated run under one key, refused as idempotency_conflict, is not a
+// paused routine: the error stays the API's conflict alone.
+func TestAnIdempotencyConflictOfARunIsNoPausedRoutine(t *testing.T) {
+	tp, c := newTopos(t)
+	r := create(t, c, weekly(), "k")
+	tp.refuse["POST "+triggersPath+"/"+r.Name+"/fire"] = refusal{http.StatusConflict, `{"error":{"code":"idempotency_conflict","message":"The key is in use."}}`}
+	_, err := c.RunRoutine(t.Context(), chat, r.Name, &agents.RunRoutineParams{IdempotencyKey: "press-1"})
+	if errors.Is(err, agents.ErrRoutinePaused) || !errors.Is(err, latere.ErrConflict) {
+		t.Fatalf("an idempotency_conflict read as %v", err)
+	}
+}
+
 // What a routine cannot be is refused before the API hears of any of it.
 func TestARoutineIsCheckedBeforeTheAPIHearsOfIt(t *testing.T) {
 	tp, c := newTopos(t)

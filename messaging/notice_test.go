@@ -29,6 +29,8 @@ func TestHistoryRangeValidate(t *testing.T) {
 		"since a message with time": {Kind: RangeSinceMessage, Since: at, SinceMessage: "m1"},
 		"since a message, no id":    {Kind: RangeSinceMessage},
 		"an unknown kind":           {Kind: 200},
+		"since the Unix epoch":      {Kind: RangeSinceTime, Since: time.Unix(0, 0)},
+		"within a ms of the epoch":  {Kind: RangeSinceTime, Since: time.Unix(0, 999_999)},
 	}
 	for name, h := range bad {
 		if err := h.validate(); err == nil {

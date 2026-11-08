@@ -53,6 +53,9 @@ const (
 type HistoryRange struct {
 	Kind RangeKind
 	// Since is the time a RangeSinceTime starts at, to the millisecond.
+	// It cannot be the Unix epoch (1970-01-01T00:00:00Z) to the
+	// millisecond: the notice has no way to write it. RangeAll is the
+	// range from the start.
 	Since time.Time
 	// SinceMessage is the id of the message a RangeSinceMessage starts
 	// with.
@@ -68,6 +71,9 @@ func (h HistoryRange) validate() error {
 	case RangeSinceTime:
 		if h.Since.IsZero() || h.SinceMessage != "" {
 			return errors.New("messaging: a range since a time has its time alone")
+		}
+		if h.Since.UnixMilli() == 0 {
+			return errors.New("messaging: a range since a time cannot start at 1970-01-01T00:00:00Z, which the notice writes as no time; use RangeAll")
 		}
 	case RangeSinceMessage:
 		if !h.Since.IsZero() {

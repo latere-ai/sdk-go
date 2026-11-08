@@ -26,7 +26,9 @@ too.
 - `attachment/`: the file a message carries, shared by `agents` and
   `messaging`. Plain data on the standard library alone.
 - `messaging/`: conversations between people over `mls`, on `mls`,
-  `attachment` and the standard library alone. It calls no API. Its byte formats are
+  `attachment`, the core and the standard library. Its `Client` reaches
+  the messaging service through the core; everything else in it runs on
+  the device. Its byte formats are
   pinned by tests, since devices and the service of different versions
   read them; a change to one is a new version of that format. It builds
   for WebAssembly too.
@@ -39,9 +41,12 @@ too.
 
 ## The gate
 
-`make check` is the one bar: gofmt, go vet, staticcheck, govulncheck and
-`go test -race` over every package. Run it before every commit; CI runs the
-same targets.
+`make check` is the one bar: the shared checks of lateregate (formatting,
+golangci-lint, govulncheck, license headers, the dependency check, and
+`go test -race` with the per-package coverage floor, among others), then
+the WebAssembly build. `go -C internal/gate tool lateregate list -C ../..`
+lists each check and whether it applies. Run it before every commit; CI
+runs the same checks.
 
 ## Rules
 

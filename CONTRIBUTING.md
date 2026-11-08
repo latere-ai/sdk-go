@@ -11,7 +11,7 @@ new feature or a change to the API's shape, open an issue first so we can
 agree on the design before you write it. Small fixes, to docs or tests for
 instance, can go straight to a pull request.
 
-## Build and test
+## Getting set up
 
 You need Go 1.27 or newer. On Linux and macOS, everything runs from the
 repository root with `make`:
@@ -42,13 +42,18 @@ no module, and the refresh tool under `tools/` builds.
 
 - `latere/` is the core every package shares: configuration, credentials,
   the error type, retries, pagination and streams.
-- `agents/`, `account/`, `apps/`, `connections/`, `evals/`, `llm/`, `memory/`, `storage/`, `web/` and later
-  packages each cover one capability of the API, and call the API only
-  through the core.
+- `agents/`, `account/`, `apps/`, `connections/`, `evals/`, `llm/`,
+  `memory/`, `oversight/`, `storage/` and `web/` each cover one capability
+  of the API, and call the API only through the core. `agents/routine/`
+  holds a routine's trigger shape alone.
 - `llm/wire/` holds the Lux dialect's request, response and stream types,
   which the service's codec imports too; it depends on the standard
   library alone.
 - `signin/` signs a person in; the core does not depend on it.
+- `mls/` is Messaging Layer Security (RFC 9420) on the standard library
+  alone; it calls no service. `messaging/` builds conversations between
+  people on it, with the client of the messaging service, and
+  `attachment/` is the file a message carries.
 - `internal/` holds code no caller imports.
 - `openapi/` holds the API's OpenAPI documents the tests check the models
   against, and `tools/` the program that refreshes them.
@@ -73,7 +78,7 @@ make test
 A field the document has and a model leaves out on purpose is listed, with
 its reason, in that package's `spec_test.go`.
 
-## Writing a change
+## Sending a change
 
 - Add a test that fails without your change. Tests use `httptest` servers,
   never the live API.
@@ -88,6 +93,14 @@ its reason, in that package's `spec_test.go`.
   has not used Latere before, comments in code for the next maintainer.
 - Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md)
   saying what changes for someone who upgrades.
+
+Keep a pull request to one change. Its title, like each commit's subject,
+reads `scope: lowercase description`, where the scope is a package or an
+area such as `agents`, `latere`, `docs` or `ci`. `make check` passes before
+you send it, and CI runs the same checks on it. A maintainer reviews it and
+may ask for changes; once it is approved, a maintainer merges it. To report
+a vulnerability, follow [SECURITY.md](SECURITY.md) instead of opening an
+issue or a pull request.
 
 ## Design rules
 
@@ -113,12 +126,6 @@ review checks:
   failure, or a model may have run already, sets `RetryNever`; its doc
   says it is sent once, and the README and `latere/doc.go` list it.
 
-## Pull requests
-
-Keep a pull request to one change, with a title that says what it does.
-CI must pass. A maintainer reviews it and may ask for changes; once it is
-approved, a maintainer merges it.
-
 ## Releasing
 
 A maintainer releases from `main`, with the changes for the release written
@@ -140,5 +147,6 @@ failed, or without a section, publishes nothing.
 
 ## License
 
-By contributing, you agree that your contribution is licensed under the
-[Apache License 2.0](LICENSE).
+Contributions are accepted under the [Apache License 2.0](LICENSE), as
+the license itself provides in its section 5. There is no contributor
+agreement and no sign-off line.

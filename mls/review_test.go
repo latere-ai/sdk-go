@@ -1250,3 +1250,47 @@ func TestCommitLeavesOutAPendingUpdateThatIsNoLongerAccepted(t *testing.T) {
 		}
 	}
 }
+
+// An external sender's index is compared as a uint32, so an index of 2^31
+// or more is refused by a member and by a delivery service on a platform
+// where int has 32 bits too, instead of passing the bound check as a
+// negative number and indexing past the list.
+func TestAnExternalSenderIndexPastTheListIsRefused(t *testing.T) {
+	server, err := GenerateSignatureKey(testSuite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{PublicHandshake: true}
+	alice, bob := newClient(t, testSuite, "alice"), newClient(t, testSuite, "bob")
+	ext := ExternalSendersExtension([]ExternalSender{{SignatureKey: server.PublicKey(), Credential: BasicCredential([]byte("server"))}})
+	alice.group, err = CreateGroup(randomID(t), alice.signer, alice.cred, CreateOptions{Extensions: []Extension{ext}}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := alice.group.Commit(CommitOptions{Add: []*KeyPackage{bob.kp}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.group.Merge(sc); err != nil {
+		t.Fatal(err)
+	}
+	gi, err := alice.group.GroupInfo(GroupInfoOptions{RatchetTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := NewPublicGroup(gi, JoinOptions{}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := alice.group
+	for _, idx := range []uint32{1, 1 << 31, 1<<31 + 1, ^uint32(0)} {
+		msg, err := ProposeExternalRemove(server, g.GroupID(), g.Epoch(), idx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, process := range map[string]func([]byte) (*Message, error){"Group": g.Process, "PublicGroup": ds.Process} {
+			err := noPanic(t, fmt.Sprintf("%s.Process of sender %d", name, idx), func() error { _, err := process(msg); return err })
+			wantErrContaining(t, fmt.Sprintf("%s, external sender %d", name, idx), err, "no external sender")
+		}
+	}
+}

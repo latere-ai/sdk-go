@@ -481,7 +481,7 @@ func (p *publicState) describeSender(sd sender, a *authenticatedContent) Sender 
 		}
 	case senderExternal:
 		out.Kind, out.ExternalIndex = SenderExternal, sd.index
-		if es, err := p.externalSenders(); err == nil && int(sd.index) < len(es) {
+		if es, err := p.externalSenders(); err == nil && sd.index < uint32(len(es)) {
 			out.Credential, out.SignatureKey = es[sd.index].credential.clone(), bytes.Clone(es[sd.index].signatureKey)
 		}
 	case senderNewMemberProposal:
@@ -733,7 +733,7 @@ func (p *publicState) unprotectPublic(m *publicMessage, membershipKey []byte) (*
 		if err != nil {
 			return nil, err
 		}
-		if int(c.sender.index) >= len(es) {
+		if c.sender.index >= uint32(len(es)) {
 			return nil, fmt.Errorf("mls: no external sender %d", c.sender.index)
 		}
 		key = es[c.sender.index].signatureKey

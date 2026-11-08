@@ -1,20 +1,26 @@
 # Latere Go SDK
 
+**The Latere Go SDK is the Go client for the [Latere API](https://platform.latere.ai/docs), one package per capability, on the Go standard library alone.**
+With it a Go program starts sessions with agents and follows them as they
+work, connects the services they use, stores files, publishes apps, calls
+models, reads and changes an account, and holds end-to-end encrypted
+conversations between people.
+
 [![Go Reference](https://pkg.go.dev/badge/latere.ai/x/sdk-go.svg)](https://pkg.go.dev/latere.ai/x/sdk-go)
 [![CI](https://github.com/latere-ai/sdk-go/actions/workflows/ci.yml/badge.svg)](https://github.com/latere-ai/sdk-go/actions/workflows/ci.yml)
 
-The official Go client for the [Latere API](https://platform.latere.ai/docs):
-start sessions with agents and follow them as they work, connect the
-services they use, store files, publish apps, call models, and read your
-account. It
-depends on the Go standard library alone.
+## Status
 
-```sh
-go get latere.ai/x/sdk-go
-```
+Every package below calls the live API. The SDK is before v1.0.0: a minor
+version may break code, and the [changelog](CHANGELOG.md) marks every such
+change **Breaking**. From v1 it follows semantic versioning. The API under
+`/v1` only grows, so an older SDK keeps working against it. Each release
+is a [tag](https://github.com/latere-ai/sdk-go/tags) with its section of
+the changelog.
 
-The SDK has one package per capability of the API, plus a small core that
-they share. Import the ones you use:
+The SDK needs Go 1.27 or later: it encodes and decodes JSON with
+`encoding/json/v2`, which Go 1.27 is the first release to ship. From Go
+1.28 on, it supports the two newest Go releases, as Go itself does.
 
 | Package | What it does |
 |---|---|
@@ -36,12 +42,20 @@ they share. Import the ones you use:
 | [`attachment`](https://pkg.go.dev/latere.ai/x/sdk-go/attachment) | The file a message carries, the one type a session's messages and a conversation between people share: its name, media type, size, digest, where it is kept and its preview |
 | [`messaging`](https://pkg.go.dev/latere.ai/x/sdk-go/messaging) | Conversations between people over `mls`: the rules every device and the service check each change against, a person's devices and their vouches, history shared with someone let in, files encrypted on the device, the recovery key and the backup it unlocks, and the client of the messaging service |
 
-Create a key under **Keys** in the
-[console](https://platform.latere.ai/console) and put it in the
-`LATERE_KEY` environment variable. Then build one `latere.Config` and hand
-it to each package's `New`:
+`mls` and `messaging` are cryptography written for this SDK, checked
+against the working group's test vectors. Neither has had an external
+security audit; [SECURITY.md](SECURITY.md) says what their tests hold.
 
-```go
+## Quickstart
+
+Install [Go](https://go.dev/dl/) 1.27 or later, and create a key under
+**Keys** in the [console](https://platform.latere.ai/console) that may
+read your sessions with agents. Then, in an empty directory:
+
+```sh
+go mod init example.com/hello
+go get latere.ai/x/sdk-go@latest
+cat > main.go <<'EOF'
 package main
 
 import (
@@ -49,7 +63,6 @@ import (
 	"fmt"
 	"log"
 
-	"latere.ai/x/sdk-go/account"
 	"latere.ai/x/sdk-go/agents"
 	"latere.ai/x/sdk-go/latere"
 )
@@ -60,32 +73,64 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	w, err := account.New(cfg).GetWallet(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if w.SpendableMicroUSD != nil { // nil for a member of an organization
-		fmt.Printf("%.2f USD left\n", float64(*w.SpendableMicroUSD)/1e6)
-	}
-
-	for s, err := range agents.New(cfg).ListSessions(ctx, nil) {
+	n := 0
+	for s, err := range agents.New(cfg).ListSessions(ctx, &agents.ListSessionsParams{Limit: 10}) {
 		if err != nil {
 			log.Fatal(err)
 		}
 		fmt.Println(s.ID, s.Status, s.Title)
+		if n++; n == 10 {
+			break
+		}
 	}
+	fmt.Println(n, "sessions shown, newest first")
 }
+EOF
+export LATERE_KEY=pat_your_key
+go run .
 ```
 
-More packages will follow the same pattern, such as repos and
-environments.
+It prints your ten newest sessions, one per line, with each one's status
+and title. Every other package is used the same way: build one
+`latere.Config` and hand it to the package's `New`.
+[`examples/list-sessions`](examples/list-sessions) is the same program
+with flags and its tests.
 
-## Requirements
+## How it fits
 
-Go 1.27 or later. The SDK encodes and decodes JSON with `encoding/json/v2`,
-which Go 1.27 is the first release to ship. From Go 1.28 on, the SDK
-supports the two newest Go releases, as Go itself does.
+A program imports the packages it uses. The capability packages and the
+messaging client send every request through the core, which gets a
+short-lived token from the sign-in service and sends the request to the
+API with it. `mls` calls no service: a conversation's keys stay on the
+devices of the people in it, and the API carries only what they encrypted.
+
+```mermaid
+flowchart LR
+  program["Your Go program"]
+  caps["Capability packages:<br/>agents, storage, apps, account, ..."]
+  messaging["messaging"]
+  mls["mls: group keys<br/>on the device"]
+  signin["signin"]
+  core["latere core:<br/>credentials, retries,<br/>pages, streams"]
+  auth["Latere sign-in service<br/>auth.latere.ai"]
+  api["Latere API<br/>api.latere.ai"]
+
+  program --> caps
+  program --> messaging
+  program --> signin
+  messaging --> mls
+  caps --> core
+  messaging --> core
+  signin -- "a person signs in" --> auth
+  core -- "a key or a sign-in,<br/>exchanged for a token" --> auth
+  core -- "requests with the token" --> api
+```
+
+Package `latere` is the core: configuration, credentials, the error type,
+retries, pagination and streams. `signin` signs a person in, in a browser
+or with a code entered on another device, and hands the core a token
+source. `llm/wire`, `agents/routine` and `attachment` are data types alone,
+for code that reads or writes those formats without calling the API.
 
 ## Authentication
 
@@ -1349,18 +1394,25 @@ API tokens, and, for `Browser`, with exactly the redirect address
 runs, and the sign-in service accepts any port on that address, but the
 path must be `/callback`.
 
-## Versioning
+## Documentation
 
-The SDK is at v0: its API may still change between minor versions, and
-every change that breaks code is called out in the
-[changelog](CHANGELOG.md). From v1 it will follow semantic versioning. The
-API under `/v1` only grows, so an older SDK keeps working against it.
+| Where | What you find there |
+|---|---|
+| [pkg.go.dev](https://pkg.go.dev/latere.ai/x/sdk-go) | Every package, type and function, each with what it sends, returns and fails with |
+| [Latere API documentation](https://platform.latere.ai/docs) | The API the SDK calls: its concepts, routes, errors and limits |
+| [docs/design.md](docs/design.md) | Why the SDK is shaped as it is: credentials, retries, pagination, streams, models, Messaging Layer Security and conversations |
+| [examples/list-sessions](examples/list-sessions) | A complete program, with its tests, that lists your sessions |
+| [openapi/](openapi/README.md) | The API's documents the tests hold every model to |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release, with every breaking change marked |
+| [SECURITY.md](SECURITY.md) | What the SDK protects, what it leaves to you, and how to report a vulnerability |
 
 ## Contributing
 
-Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
-To report a security problem, see [SECURITY.md](SECURITY.md).
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+says how to build and test the SDK and what a change carries. Report a
+vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in
+a public issue.
 
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache-2.0](LICENSE).

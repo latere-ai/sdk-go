@@ -293,8 +293,9 @@ func checkLeafSelf(s *suite, l *leafNode, groupID []byte, leafIndex uint32) erro
 	if err := uniqueExtensions(l.extensions); err != nil {
 		return err
 	}
+	caps := l.capabilities.lookup()
 	for _, e := range l.extensions {
-		if !l.capabilities.supportsExtension(e.Type) {
+		if !caps.supportsExtension(e.Type) {
 			return fmt.Errorf("mls: leaf carries extension 0x%04x its capabilities do not list", uint16(e.Type))
 		}
 	}

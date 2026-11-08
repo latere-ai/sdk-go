@@ -76,12 +76,12 @@ func unmarshalExtensions(r *reader) []Extension {
 // uniqueExtensions reports an error when a list names a type twice,
 // which would leave which of the two applies to the reader.
 func uniqueExtensions(exts []Extension) error {
-	for i, e := range exts {
-		for _, o := range exts[:i] {
-			if o.Type == e.Type {
-				return fmt.Errorf("mls: extension 0x%04x listed twice", uint16(e.Type))
-			}
+	seen := make(map[ExtensionType]struct{}, len(exts))
+	for _, e := range exts {
+		if _, dup := seen[e.Type]; dup {
+			return fmt.Errorf("mls: extension 0x%04x listed twice", uint16(e.Type))
 		}
+		seen[e.Type] = struct{}{}
 	}
 	return nil
 }
@@ -229,14 +229,62 @@ func (c *Capabilities) unmarshal(r *reader) {
 	r.list(func(r *reader) { c.Credentials = append(c.Credentials, CredentialType(r.u16())) })
 }
 
-// supportsExtension reports whether a leaf with these capabilities can
-// hold or process an extension of type t.
-func (c *Capabilities) supportsExtension(t ExtensionType) bool {
-	return t.isDefault() || slices.Contains(c.Extensions, t)
+// shortList is the length up to which a list is searched where it is.
+const shortList = 16
+
+// lookup answers whether a list holds a value. The lists of a leaf's
+// capabilities have no bound on their length, and the protocol lets an
+// entry repeat, so a check that asks about many values must not scan the
+// list for each. Past shortList entries the first query builds a set,
+// which makes n queries cost n lookups plus one pass over the list.
+type lookup[T comparable] struct {
+	list []T
+	set  map[T]struct{}
 }
 
-func (c *Capabilities) supportsProposal(t proposalType) bool {
-	return t.isDefault() || slices.Contains(c.Proposals, uint16(t))
+func (l *lookup[T]) has(v T) bool {
+	if len(l.list) <= shortList {
+		return slices.Contains(l.list, v)
+	}
+	if l.set == nil {
+		l.set = make(map[T]struct{}, len(l.list))
+		for _, x := range l.list {
+			l.set[x] = struct{}{}
+		}
+	}
+	_, ok := l.set[v]
+	return ok
+}
+
+// capabilityLookup answers what one leaf's capabilities support, for a
+// check that asks about many extensions, proposals or credentials of the
+// same leaf. Make one per leaf.
+type capabilityLookup struct {
+	extensions  lookup[ExtensionType]
+	proposals   lookup[uint16]
+	credentials lookup[CredentialType]
+}
+
+func (c *Capabilities) lookup() *capabilityLookup {
+	return &capabilityLookup{
+		extensions:  lookup[ExtensionType]{list: c.Extensions},
+		proposals:   lookup[uint16]{list: c.Proposals},
+		credentials: lookup[CredentialType]{list: c.Credentials},
+	}
+}
+
+// supportsExtension reports whether a leaf with these capabilities can
+// hold or process an extension of type t.
+func (c *capabilityLookup) supportsExtension(t ExtensionType) bool {
+	return t.isDefault() || c.extensions.has(t)
+}
+
+func (c *capabilityLookup) supportsProposal(t proposalType) bool {
+	return t.isDefault() || c.proposals.has(uint16(t))
+}
+
+func (c *capabilityLookup) supportsCredential(t CredentialType) bool {
+	return c.credentials.has(t)
 }
 
 // Lifetime bounds when a key package's leaf is valid, in seconds since

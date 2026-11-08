@@ -5,6 +5,7 @@ package mls
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -796,4 +797,263 @@ func TestACommitPathKeyOfSmallOrderIsRefused(t *testing.T) {
 			wantErrContaining(t, "a parent key of small order", err, "HPKE public key")
 		})
 	}
+}
+
+// bestOf returns the shortest of runs timings of f, which discards the
+// runs a busy machine slowed down.
+func bestOf(runs int, f func()) time.Duration {
+	best := time.Duration(1<<63 - 1)
+	for range runs {
+		start := time.Now()
+		f()
+		if d := time.Since(start); d < best {
+			best = d
+		}
+	}
+	return best
+}
+
+// wantLinear fails when an input eight times as large took twenty-four
+// times as long or more. Linear work takes about eight times as long and
+// quadratic work about sixty-four, so the ratio tells them apart on a
+// machine of any speed, with no limit on wall-clock time.
+func wantLinear(t *testing.T, what string, small, large time.Duration) {
+	t.Helper()
+	ratio := float64(large) / float64(small)
+	t.Logf("%s: %v for n, %v for 8n, ratio %.1f", what, small, large, ratio)
+	if ratio >= 24 {
+		t.Errorf("%s: 8n took %.1f times as long as n, want linear growth (about 8) and under 24", what, ratio)
+	}
+}
+
+// externalCommit is a commit by a client outside the group, signed with a
+// key of its own, which a member or a delivery service looks at before it
+// knows anything of the sender.
+func externalCommit(t testing.TB, s *suite, groupID []byte, epoch uint64, ctx []byte, props []proposalOrRef, path *updatePath, signer *SignatureKey) []byte {
+	t.Helper()
+	a := &authenticatedContent{
+		wireFormat: WireFormatPublicMessage,
+		content: framedContent{
+			groupID: groupID, epoch: epoch,
+			sender:      sender{typ: senderNewMemberCommit},
+			contentType: contentCommit,
+			commit:      &commit{proposals: props, path: path},
+		},
+	}
+	if err := s.signContent(signer, a, ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.auth.confirmationTag = make([]byte, s.nh)
+	return encode((&mlsMessage{wireFormat: WireFormatPublicMessage, public: &publicMessage{content: a.content, auth: a.auth}}).marshal)
+}
+
+// externalCommitWithPSKs carries one external init and n PSK proposals
+// with distinct IDs, and a path whose leaf is unsigned.
+func externalCommitWithPSKs(t testing.TB, g *Group, n int) []byte {
+	t.Helper()
+	signer, err := GenerateSignatureKey(testSuite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	props := []proposalOrRef{{proposal: &proposal{typ: proposalExternalInit, externalInit: make([]byte, 32)}}}
+	for i := range n {
+		id := binary.BigEndian.AppendUint32(nil, uint32(i))
+		props = append(props, proposalOrRef{proposal: &proposal{typ: proposalPSK,
+			psk: preSharedKeyID{typ: pskExternal, id: id, nonce: make([]byte, g.s.nh)}}})
+	}
+	path := &updatePath{leaf: leafNode{signatureKey: signer.PublicKey(), credential: BasicCredential([]byte("x")), source: leafSourceCommit}}
+	return externalCommit(t, g.s, g.ctx.groupID, g.ctx.epoch, g.ctxBytes(), props, path, signer)
+}
+
+// The duplicate check for PSK IDs in a commit takes time in proportion to
+// the number of PSKs, so a large external commit, which anyone can sign,
+// costs a member and a delivery service only as much as reading it.
+func TestPSKDuplicateCheckScalesLinearly(t *testing.T) {
+	cfg := Config{PublicHandshake: true}
+	alice, _ := pair(t, cfg)
+	gi, err := alice.group.GroupInfo(GroupInfoOptions{RatchetTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := NewPublicGroup(gi, JoinOptions{}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 2000
+	small, large := externalCommitWithPSKs(t, alice.group, n), externalCommitWithPSKs(t, alice.group, 8*n)
+	for name, process := range map[string]func([]byte) (*Message, error){"Group": alice.group.Process, "PublicGroup": ds.Process} {
+		for _, msg := range [][]byte{small, large} {
+			if _, err := process(msg); err == nil {
+				t.Fatalf("%s took an external commit with an unsigned leaf", name)
+			}
+		}
+		wantLinear(t, name+".Process of an external commit with PSKs",
+			bestOf(5, func() { _, _ = process(small) }), // the commit is refused; only how long that takes matters
+			bestOf(3, func() { _, _ = process(large) }))
+	}
+}
+
+// hostileKeyPackage is a key package, self-signed and otherwise valid,
+// whose leaf carries n extensions of distinct types and lists them in its
+// capabilities after junk entries that repeat one type.
+func hostileKeyPackage(t *testing.T, n, junk int) []byte {
+	t.Helper()
+	dave := newClient(t, testSuite, "dave")
+	caps := make([]ExtensionType, junk, junk+n)
+	for i := range caps {
+		caps[i] = 0xF000
+	}
+	var exts []Extension
+	for i := range n {
+		typ := ExtensionType(0x0100 + i)
+		caps = append(caps, typ)
+		exts = append(exts, Extension{Type: typ})
+	}
+	kp := resigned(t, dave, func(kp *keyPackage) {
+		kp.leaf.capabilities.Extensions = caps
+		kp.leaf.extensions = exts
+	})
+	return encode((&mlsMessage{wireFormat: WireFormatKeyPackage, keyPackage: kp}).marshal)
+}
+
+// The checks of a leaf's extensions against its capabilities take time in
+// proportion to the lengths of the two lists, which nothing bounds, and a
+// capability list that repeats an entry is still accepted, since RFC 9420
+// does not forbid it.
+func TestLeafExtensionChecksScaleLinearly(t *testing.T) {
+	const n = 1000
+	small, large := hostileKeyPackage(t, n, 10*n), hostileKeyPackage(t, 8*n, 80*n)
+	for _, b := range [][]byte{small, large} {
+		if _, err := ParseKeyPackage(b); err != nil {
+			t.Fatalf("a key package whose capabilities repeat an entry: %v", err)
+		}
+	}
+	wantLinear(t, "ParseKeyPackage",
+		bestOf(5, func() { _, _ = ParseKeyPackage(small) }),
+		bestOf(3, func() { _, _ = ParseKeyPackage(large) }))
+}
+
+// A capability list may repeat an entry, and a list longer than a short
+// one is searched the same as a short one.
+func TestCapabilityListsWithRepeatsAreSearched(t *testing.T) {
+	for _, size := range []int{3, shortList + 1, 5 * shortList} {
+		var exts []ExtensionType
+		for i := range size {
+			exts = append(exts, ExtensionType(0x0100+i%4)) // repeats four types
+		}
+		caps := Capabilities{Extensions: exts, Proposals: []uint16{0xF001, 0xF001}, Credentials: []CredentialType{CredentialBasic, CredentialBasic}}
+		l := caps.lookup()
+		for i := range min(size, 4) {
+			if !l.supportsExtension(ExtensionType(0x0100 + i)) {
+				t.Errorf("%d entries: extension 0x%04x listed and not found", size, 0x0100+i)
+			}
+		}
+		if l.supportsExtension(0x0200) || l.supportsProposal(0xF002) || l.supportsCredential(CredentialX509) {
+			t.Errorf("%d entries: a type that is not listed is found", size)
+		}
+		if !l.supportsExtension(ExtensionRatchetTree) || !l.supportsProposal(proposalAdd) {
+			t.Errorf("%d entries: a type every client supports is not found", size)
+		}
+	}
+}
+
+// A commit that adds several members places each in the leftmost blank
+// leaf without scanning the leaves it has just filled.
+func TestAddLeafFromStartsWhereTheCallerSays(t *testing.T) {
+	tree := newTree(&leafNode{})
+	tree.extend() // 2 leaves
+	tree.extend() // 4 leaves: [member, blank, blank, blank]
+	tree.nodes[leafNodeIndex(2)] = node{leaf: &leafNode{}}
+	var got []uint32
+	from := uint32(0)
+	for range 3 {
+		i := tree.addLeafFrom(from, &leafNode{})
+		got = append(got, i)
+		from = i + 1
+	}
+	if want := []uint32{1, 3, 4}; !slices.Equal(got, want) {
+		t.Errorf("leaves taken %v, want %v", got, want)
+	}
+	if tree.numLeaves() != 8 {
+		t.Errorf("tree has %d leaves, want 8 after growing", tree.numLeaves())
+	}
+}
+
+// fullUnmergedTree is a tree of n leaves, all members, in which every
+// parent lists every leaf below it as unmerged, which is valid and gives
+// the root a list of n.
+func fullUnmergedTree(n int) *ratchetTree {
+	tree := &ratchetTree{nodes: make([]node, nodeWidth(uint32(n)))}
+	for i := range n {
+		tree.nodes[leafNodeIndex(uint32(i))] = node{leaf: &leafNode{}}
+	}
+	for x := uint32(1); x < uint32(len(tree.nodes)); x += 2 {
+		pn := &parentNode{}
+		span := uint32(1) << level(x)
+		first := (x - (span - 1)) / 2
+		for l := first; l < first+span; l++ {
+			pn.unmergedLeaves = append(pn.unmergedLeaves, l)
+		}
+		tree.nodes[x] = node{parent: pn}
+	}
+	return tree
+}
+
+// The check of a tree's unmerged leaves takes time in proportion to the
+// size of the lists, not its square.
+func TestUnmergedLeafChecksScaleLinearly(t *testing.T) {
+	const n = 1 << 11
+	small, large := fullUnmergedTree(n), fullUnmergedTree(8*n)
+	for _, tree := range []*ratchetTree{small, large} {
+		if err := tree.verifyUnmergedLeaves(); err != nil {
+			t.Fatalf("a valid tree: %v", err)
+		}
+	}
+	wantLinear(t, "verifyUnmergedLeaves",
+		bestOf(5, func() { _ = small.verifyUnmergedLeaves() }),
+		bestOf(3, func() { _ = large.verifyUnmergedLeaves() }))
+
+	// The refusals the lists have still apply.
+	dup := fullUnmergedTree(8)
+	dup.nodes[3].parent.unmergedLeaves = []uint32{0, 1, 0}
+	if err := dup.verifyUnmergedLeaves(); err == nil {
+		t.Error("a list that names a leaf twice is accepted")
+	}
+	missing := fullUnmergedTree(8)
+	missing.nodes[1].parent.unmergedLeaves = []uint32{0}
+	if err := missing.verifyUnmergedLeaves(); err == nil {
+		t.Error("a parent that does not list a leaf its ancestor lists is accepted")
+	}
+}
+
+// An external commit's path of the wrong length is refused for its length
+// before any key on it is looked at, so a path of any length costs
+// nothing to refuse and none of its keys is agreed or compared.
+func TestAPathOfTheWrongLengthIsRefusedBeforeItsKeys(t *testing.T) {
+	cfg := Config{PublicHandshake: true}
+	alice, _ := pair(t, cfg)
+	g := alice.group
+	signer, err := GenerateSignatureKey(testSuite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joinerLeaf := g.tree.freeLeaf()
+	_, encPub, err := g.s.generateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := leafNode{encryptionKey: encPub, signatureKey: signer.PublicKey(), credential: BasicCredential([]byte("eve")),
+		capabilities: defaultCapabilities(testSuite, CredentialBasic, nil, nil), source: leafSourceCommit}
+	if err := leaf.sign(g.s, signer, g.ctx.groupID, joinerLeaf); err != nil {
+		t.Fatal(err)
+	}
+	path := &updatePath{leaf: leaf}
+	low := smallOrderX25519(t)["zero"]
+	for range 200 {
+		path.nodes = append(path.nodes, updatePathNode{encryptionKey: low})
+	}
+	props := []proposalOrRef{{proposal: &proposal{typ: proposalExternalInit, externalInit: make([]byte, 32)}}}
+	msg := externalCommit(t, g.s, g.ctx.groupID, g.ctx.epoch, g.ctxBytes(), props, path, signer)
+	_, err = g.Process(msg)
+	wantErrContaining(t, "Process", err, "update path has 200 nodes")
 }

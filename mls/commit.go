@@ -32,6 +32,8 @@ type resolvedProposal struct {
 // name a pending proposal.
 func resolveProposals(pending []pendingProposal, committer sender, c *commit) ([]resolvedProposal, error) {
 	var out []resolvedProposal
+	var byRef map[string]int // a pending proposal's position by reference, built at the first reference
+	named := make(map[string]struct{})
 	for _, pr := range c.proposals {
 		if pr.proposal != nil {
 			out = append(out, resolvedProposal{p: pr.proposal, sender: committer})
@@ -40,13 +42,22 @@ func resolveProposals(pending []pendingProposal, committer sender, c *commit) ([
 		if committer.typ == senderNewMemberCommit {
 			return nil, commitErr("an external commit names a proposal by reference")
 		}
-		i := slices.IndexFunc(pending, func(pp pendingProposal) bool { return bytes.Equal(pp.ref, pr.reference) })
-		if i < 0 {
+		if byRef == nil {
+			byRef = make(map[string]int, len(pending))
+			for i, pp := range pending {
+				if _, dup := byRef[string(pp.ref)]; !dup {
+					byRef[string(pp.ref)] = i
+				}
+			}
+		}
+		i, ok := byRef[string(pr.reference)]
+		if !ok {
 			return nil, commitErr("the commit names a proposal this member does not have")
 		}
-		if slices.ContainsFunc(out, func(rp resolvedProposal) bool { return bytes.Equal(rp.ref, pr.reference) }) {
+		if _, dup := named[string(pr.reference)]; dup {
 			return nil, commitErr("the commit names a proposal twice")
 		}
+		named[string(pr.reference)] = struct{}{}
 		out = append(out, resolvedProposal{p: pending[i].proposal, sender: pending[i].sender, ref: pending[i].ref})
 	}
 	return out, nil
@@ -81,8 +92,8 @@ func (p *publicState) applyProposals(cfg *Config, props []resolvedProposal, comm
 	}
 	var gce *proposal
 	targets := make(map[uint32]bool)
-	var pskIDs [][]byte
-	var addKeys [][]byte
+	pskIDs := make(map[string]struct{})
+	addKeys := make(map[string]struct{})
 	var externalInits, removes, reinits int
 	for _, rp := range props {
 		pr := rp.p
@@ -134,10 +145,10 @@ func (p *publicState) applyProposals(cfg *Config, props []resolvedProposal, comm
 			}
 			targets[pr.remove] = true
 		case proposalAdd:
-			if slices.ContainsFunc(addKeys, func(k []byte) bool { return bytes.Equal(k, pr.add.leaf.signatureKey) }) {
+			if _, dup := addKeys[string(pr.add.leaf.signatureKey)]; dup {
 				return nil, commitErr("two adds of the same client")
 			}
-			addKeys = append(addKeys, pr.add.leaf.signatureKey)
+			addKeys[string(pr.add.leaf.signatureKey)] = struct{}{}
 		case proposalPSK:
 			if len(pr.psk.nonce) != p.s.nh {
 				return nil, commitErr("PSK nonce of %d bytes", len(pr.psk.nonce))
@@ -145,11 +156,11 @@ func (p *publicState) applyProposals(cfg *Config, props []resolvedProposal, comm
 			if pr.psk.typ == pskResumption && pr.psk.usage != resumptionApplication {
 				return nil, commitErr("a resumption PSK for reinitialization or branching in a commit")
 			}
-			id := encode(pr.psk.marshal)
-			if slices.ContainsFunc(pskIDs, func(o []byte) bool { return bytes.Equal(o, id) }) {
+			id := string(encode(pr.psk.marshal))
+			if _, dup := pskIDs[id]; dup {
 				return nil, commitErr("the same PSK twice")
 			}
-			pskIDs = append(pskIDs, id)
+			pskIDs[id] = struct{}{}
 		case proposalGroupContextExtensions:
 			if gce != nil {
 				return nil, commitErr("two group context extensions proposals")
@@ -218,6 +229,8 @@ func (p *publicState) applyProposals(cfg *Config, props []resolvedProposal, comm
 		app.removed = append(app.removed, memberOf(i, app.tree.leaf(i)))
 		app.tree.removeLeaf(i)
 	}
+	var memberKeys map[string]struct{} // the signature keys in the tree, built at the first add
+	var firstFree uint32               // no leaf before it is blank
 	for _, rp := range props {
 		if rp.p.typ != proposalAdd {
 			continue
@@ -226,13 +239,20 @@ func (p *publicState) applyProposals(cfg *Config, props []resolvedProposal, comm
 		if err := p.checkKeyPackage(cfg, kp, app.extensions); err != nil {
 			return nil, err
 		}
-		for _, m := range app.tree.members() {
-			if bytes.Equal(app.tree.leaf(m).signatureKey, kp.leaf.signatureKey) {
-				return nil, commitErr("an add of a client already in the group")
+		if memberKeys == nil {
+			memberKeys = make(map[string]struct{})
+			for _, m := range app.tree.members() {
+				memberKeys[string(app.tree.leaf(m).signatureKey)] = struct{}{}
 			}
 		}
+		if _, in := memberKeys[string(kp.leaf.signatureKey)]; in {
+			return nil, commitErr("an add of a client already in the group")
+		}
+		memberKeys[string(kp.leaf.signatureKey)] = struct{}{}
 		l := kp.leaf
-		app.adds = append(app.adds, app.tree.addLeaf(&l))
+		firstFree = app.tree.addLeafFrom(firstFree, &l)
+		app.adds = append(app.adds, firstFree)
+		firstFree++
 		app.addKeyPackages = append(app.addKeyPackages, kp)
 		if app.tree.numLeaves() > MaxLeaves {
 			return nil, errTooLarge
@@ -286,8 +306,9 @@ func (p *publicState) checkLeafInGroup(cfg *Config, l *leafNode, leafIndex uint3
 // checkLeafSupports checks that a leaf supports the group's extensions
 // and what its required_capabilities extension requires.
 func checkLeafSupports(l *leafNode, exts []Extension) error {
+	caps := l.capabilities.lookup()
 	for _, e := range exts {
-		if !l.capabilities.supportsExtension(e.Type) {
+		if !caps.supportsExtension(e.Type) {
 			return fmt.Errorf("mls: a member does not support group extension 0x%04x", uint16(e.Type))
 		}
 	}
@@ -300,17 +321,17 @@ func checkLeafSupports(l *leafNode, exts []Extension) error {
 		return err
 	}
 	for _, t := range rc.extensions {
-		if !l.capabilities.supportsExtension(t) {
+		if !caps.supportsExtension(t) {
 			return fmt.Errorf("mls: a member does not support required extension 0x%04x", uint16(t))
 		}
 	}
 	for _, t := range rc.proposals {
-		if !l.capabilities.supportsProposal(proposalType(t)) {
+		if !caps.supportsProposal(proposalType(t)) {
 			return fmt.Errorf("mls: a member does not support required proposal 0x%04x", t)
 		}
 	}
 	for _, t := range rc.credentials {
-		if !slices.Contains(l.capabilities.Credentials, t) {
+		if !caps.supportsCredential(t) {
 			return fmt.Errorf("mls: a member does not support required credential 0x%04x", uint16(t))
 		}
 	}
@@ -496,6 +517,12 @@ func (p *publicState) stagePublic(cfg *Config, pending []pendingProposal, a *aut
 				return nil, err
 			}
 			sp.replacedCommitter = memberOf(sp.committerLeaf, old)
+		}
+		// A valid path has one node per node of the filtered direct path,
+		// a few dozen at most. Count them before any key is examined, so
+		// that a path of any length costs nothing to refuse.
+		if want := len(app.tree.filteredDirectPath(sp.committerLeaf)); len(c.path.nodes) != want {
+			return nil, treeErr("update path has %d nodes, the filtered direct path %d", len(c.path.nodes), want)
 		}
 		keys := [][]byte{l.encryptionKey}
 		for _, n := range c.path.nodes {
@@ -760,11 +787,14 @@ func (g *Group) Commit(opts CommitOptions) (*StagedCommit, error) {
 		inline(&proposal{typ: proposalAdd, add: &k})
 	}
 	if opts.IncludePending {
+		taken := newClaims(props)
 		for _, pp := range g.pending {
-			if g.conflicts(pp, props) {
+			if g.conflicts(pp, taken) {
 				continue
 			}
-			props = append(props, resolvedProposal{p: pp.proposal, sender: pp.sender, ref: pp.ref})
+			rp := resolvedProposal{p: pp.proposal, sender: pp.sender, ref: pp.ref}
+			taken.add(rp)
+			props = append(props, rp)
 			list = append(list, proposalOrRef{reference: pp.ref})
 		}
 	}
@@ -877,49 +907,62 @@ func (g *Group) Commit(opts CommitOptions) (*StagedCommit, error) {
 	return sc, nil
 }
 
-// conflicts reports whether a pending proposal cannot join a commit that
-// already covers props.
-func (g *Group) conflicts(pp pendingProposal, props []resolvedProposal) bool {
-	pr := pp.proposal
-	target := func(rp resolvedProposal) (uint32, bool) {
-		switch rp.p.typ {
-		case proposalRemove:
-			return rp.p.remove, true
-		case proposalUpdate:
-			return rp.sender.index, true
-		}
-		return 0, false
+// claims records what the proposals of a commit under construction
+// touch, so that a pending proposal that clashes with them is found by
+// lookup instead of by comparing it with each of them.
+type claims struct {
+	targets map[uint32]struct{} // leaves removed or updated
+	adds    map[string]struct{} // signature keys of added clients
+	psks    map[string]struct{} // encoded PSK IDs
+	gce     bool                // a group context extensions proposal
+}
+
+func newClaims(props []resolvedProposal) *claims {
+	c := &claims{targets: make(map[uint32]struct{}), adds: make(map[string]struct{}), psks: make(map[string]struct{})}
+	for _, rp := range props {
+		c.add(rp)
 	}
+	return c
+}
+
+func (c *claims) add(rp resolvedProposal) {
+	switch rp.p.typ {
+	case proposalRemove:
+		c.targets[rp.p.remove] = struct{}{}
+	case proposalUpdate:
+		c.targets[rp.sender.index] = struct{}{}
+	case proposalAdd:
+		c.adds[string(rp.p.add.leaf.signatureKey)] = struct{}{}
+	case proposalPSK:
+		c.psks[string(encode(rp.p.psk.marshal))] = struct{}{}
+	case proposalGroupContextExtensions:
+		c.gce = true
+	}
+}
+
+// conflicts reports whether a pending proposal cannot join a commit that
+// already covers the proposals in c.
+func (g *Group) conflicts(pp pendingProposal, c *claims) bool {
+	pr := pp.proposal
 	switch pr.typ {
 	case proposalUpdate, proposalRemove:
-		t, _ := target(resolvedProposal{p: pr, sender: pp.sender})
+		t := pp.sender.index
+		if pr.typ == proposalRemove {
+			t = pr.remove
+		}
 		if t == g.priv.leaf || g.tree.leaf(t) == nil {
 			return true
 		}
-		for _, rp := range props {
-			if o, ok := target(rp); ok && o == t {
-				return true
-			}
-		}
+		_, taken := c.targets[t]
+		return taken
 	case proposalAdd:
-		for _, rp := range props {
-			if rp.p.typ == proposalAdd && bytes.Equal(rp.p.add.leaf.signatureKey, pr.add.leaf.signatureKey) {
-				return true
-			}
-		}
+		_, taken := c.adds[string(pr.add.leaf.signatureKey)]
+		return taken
 	case proposalPSK:
-		id := encode(pr.psk.marshal)
-		for _, rp := range props {
-			if rp.p.typ == proposalPSK && bytes.Equal(encode(rp.p.psk.marshal), id) {
-				return true
-			}
-		}
+		_, taken := c.psks[string(encode(pr.psk.marshal))]
+		return taken
 	case proposalGroupContextExtensions:
-		for _, rp := range props {
-			if rp.p.typ == proposalGroupContextExtensions {
-				return true
-			}
-		}
+		return c.gce
 	case proposalReInit, proposalExternalInit:
 		return true
 	}

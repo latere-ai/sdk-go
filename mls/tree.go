@@ -340,24 +340,44 @@ func (t *ratchetTree) verifyParentHashes(s *suite) error {
 // leaf too.
 func (t *ratchetTree) verifyUnmergedLeaves() error {
 	n := t.numLeaves()
+	// Each parent's list as a set, so that "lists the leaf too" below is a
+	// lookup however long the lists are.
+	listed := make(map[uint32]map[uint32]struct{})
 	for p := uint32(1); p < uint32(len(t.nodes)); p += 2 {
 		pn := t.nodes[p].parent
 		if pn == nil {
 			continue
 		}
-		for i, l := range pn.unmergedLeaves {
-			if slices.Contains(pn.unmergedLeaves[:i], l) {
+		set := make(map[uint32]struct{}, len(pn.unmergedLeaves))
+		for _, l := range pn.unmergedLeaves {
+			if _, dup := set[l]; dup {
 				return treeErr("node %d lists unmerged leaf %d twice", p, l)
 			}
+			set[l] = struct{}{}
+		}
+		listed[p] = set
+	}
+	for p := uint32(1); p < uint32(len(t.nodes)); p += 2 {
+		pn := t.nodes[p].parent
+		if pn == nil {
+			continue
+		}
+		for _, l := range pn.unmergedLeaves {
+			if l >= n {
+				return treeErr("node %d lists unmerged leaf %d, which is not a member below it", p, l)
+			}
 			x := leafNodeIndex(l)
-			if l >= n || t.nodes[x].leaf == nil || !inSubtree(p, x) || x == p {
+			if t.nodes[x].leaf == nil || !inSubtree(p, x) || x == p {
 				return treeErr("node %d lists unmerged leaf %d, which is not a member below it", p, l)
 			}
 			for _, a := range directPath(x, n) {
 				if a == p {
 					break
 				}
-				if an := t.nodes[a].parent; an != nil && !slices.Contains(an.unmergedLeaves, l) {
+				if t.nodes[a].parent == nil {
+					continue
+				}
+				if _, ok := listed[a][l]; !ok {
 					return treeErr("node %d does not list unmerged leaf %d that node %d lists", a, l, p)
 				}
 			}
@@ -426,8 +446,13 @@ func (t *ratchetTree) extend() {
 // addLeaf places a new member's leaf in the leftmost blank leaf,
 // extending the tree when every leaf is taken, and adds it to the
 // unmerged leaves of the parents above it. It returns the leaf index.
-func (t *ratchetTree) addLeaf(l *leafNode) uint32 {
-	i := uint32(0)
+func (t *ratchetTree) addLeaf(l *leafNode) uint32 { return t.addLeafFrom(0, l) }
+
+// addLeafFrom is addLeaf for a caller that knows no leaf before from is
+// blank, such as one adding several members in a row, which then does not
+// scan the same full leaves for each.
+func (t *ratchetTree) addLeafFrom(from uint32, l *leafNode) uint32 {
+	i := from
 	for ; i < t.numLeaves(); i++ {
 		if t.nodes[leafNodeIndex(i)].leaf == nil {
 			break

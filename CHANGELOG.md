@@ -7,6 +7,165 @@ minor version may break code, and every such change is marked **Breaking**.
 
 ## Unreleased
 
+### Added
+
+- **`latere.Request.SecretPath` keeps a credential in a path out of
+  errors.** A path parameter listed there, written as it appears in
+  `Path`, is named `{token}` in every error the call returns, the address
+  a transport error quotes included. `agents.GetSharedPage`,
+  `ListSharedEvents`, `ReadSharedBlob` and `web.ReadSharedImage` list the
+  share link's token.
+- **`latere.Config.Timeout` reports the bound of a call** whose context has
+  no deadline: `DefaultTimeout`, the value of `WithTimeout`, or zero when
+  it is off.
+- **`messaging.NewEntryIn` makes a history entry of a message from Latere's
+  member that verifies.** It takes the group that holds the sender and
+  copies Latere's attestation into the entry, so `VerifyEntry` with
+  `CheckLatere` accepts it. For any other sender it returns what
+  `NewEntry` does.
+
+### Changed
+
+- **Breaking: a path with a `.` or `..` segment is refused before it is
+  sent.** `url.PathEscape` leaves dots alone, so an id of `.` or `..`
+  could reach another route of the API. Every call that puts an id, slug,
+  token or owner in its path now returns an error for such an id,
+  percent-encoded or not.
+- **Breaking: `latere.Config.Stream` ends at once when a 2xx answer is not
+  `text/event-stream`**, with an error naming the type. A proxy's sign-in
+  page answered in place of a session's events made `agents.StreamEvents`
+  reconnect until its context ended. A connection now resets the retry
+  count only when it delivered a frame, an id or a comment.
+- **`apps.UpdateApp` is sent once when it renames an app.** A repeat goes
+  to the old address, which the first send moved; an update that keeps
+  the slug is still retried.
+- **Breaking: `memory.AddMemory`, `UpdateMemory` and `ImportMemory` send a
+  `Project` without a `Scope` as scope project**, as `memory.Ref` reads it,
+  rather than with no scope, which the API reads as You. A `Project` with
+  `ScopeYou` is refused before sending.
+- **Breaking: `storage.GetDownloadURL` refuses a link that is not https**
+  (http only when the API is reached over http), as `ReadFile` already
+  does, and the error quotes no part of the link.
+- **`signin`'s token, device authorization, revocation and userinfo calls
+  do not follow a redirect.** Each answers a redirect as an error naming
+  the endpoint without its query, so a refresh token, an authorization
+  code or an access token reaches no address the service did not name. A
+  sign-in service whose endpoints redirect now fails.
+- **`signin.Config.Device` bounds the waits a service names.** A missing
+  `expires_in` is 15 minutes, a huge `expires_in` or `interval` is capped
+  at a day, and the flow ends with `ErrExpired` once the code's lifetime
+  passes without the service saying so.
+- **`apps.RevokeAccess` refuses an access id of `invites` or `password`**,
+  the names of the routes beside it, before sending.
+- **Breaking: `messaging.NewEntry` refuses a message from Latere's
+  member**, with an error that names `NewEntryIn`. The entry it made of
+  such a message never verified.
+- **Breaking: `mls` refuses an X25519 public key of small order** in
+  `ParseKeyPackage`, an add, an update and a commit's path. Nothing can be
+  encrypted to such a key, and once a member held one, every later commit
+  that had to reach its leaf failed.
+- **Breaking: `mls.Group.ProposeRemove` refuses authenticated data over
+  `MaxContentBytes`**, as the other calls that send do.
+- **`mls.Group.Commit` with `IncludePending` leaves out a pending add or
+  update that no longer passes the lifetime or credential checks**, as
+  RFC 9420 has a committer do with a proposal that is not valid, rather
+  than failing the whole commit. The proposal is gone once the commit is
+  merged. A proposal the commit names itself still fails it.
+
+### Fixed
+
+- **`signin.Config.TokenSource` keeps the rotated refresh token when `save`
+  fails.** The call still returns the save error, but the next one uses
+  the new token; before, it presented the spent one, which ends the whole
+  sign-in.
+- **`signin.Config.Device` slows down on a 429 and survives a 408.** A rate
+  limited poll raises the interval as `slow_down` does, honoring
+  `Retry-After`, and a 408 counts as one failed poll, where both ended the
+  sign-in.
+- **`connections.Client.UpdateConnector` sends only what an edit takes in
+  `auth`**: its scopes and client, and its type only when you set one.
+  Changing the scopes alone sent an empty type, which the edit's schema
+  does not take, since the type is fixed.
+- **`llm.Client.Generate` and `CountTokens` end at the Config's timeout when
+  an answer stalls.** The timeout stopped at the answer's headers, so a
+  server that sent them and then nothing held the call for as long as its
+  context allowed, forever under `context.Background()`.
+- **`agents.Client.RunRoutine` reports only a suspended trigger's 409 as
+  `ErrRoutinePaused`.** An `idempotency_conflict`, a repeat with the same
+  key while the first is still answered, stays a plain
+  `latere.ErrConflict`.
+- **`agents.Client.ChangeRoutine` keeps the message and title it does not
+  change.** A change such as a pause wrote the stored message back
+  escaped, so a placeholder another client stored became literal text.
+- **An attachment of no bytes is sent with an empty `data`**, rather than
+  with no data member, so a file of no bytes reaches the API as one.
+- **`llm.Client.Stream` reads a frame without an `event:` line**, taking
+  its kind from the `type` in its data, where it dropped the frame.
+- **An event stream's frame is bounded as a whole by `sse.MaxLine`.** Many
+  short `data:` lines built a frame of any size; now the stream ends with
+  an error matching `bufio.ErrTooLong`, as its doc said. The reader also
+  drops a leading byte order mark, ends a line at a lone CR, and delivers
+  no frame for an event without data, though its id still moves the point
+  a stream resumes from, so `agents.StreamEvents` and
+  `evals.StreamEvents` no longer end on such an event.
+- **A request that cannot be built, a certificate the client does not
+  trust, and a redirect a `CheckRedirect` refused are returned at once**,
+  not after the retries' waits.
+- **A huge `Retry-After` is a wait longer than the longest backoff**, and
+  the error is returned to the caller, where the seconds overflowed into a
+  negative or short wait.
+- **`latere.KeyTokens` and `ActorTokens` drop an exchange in flight when
+  `Reset` is called**, so the retry after a 401 gets a new token, not the
+  one the reset meant to drop.
+- **`latere.Items` ends with an error when the server repeats a cursor it
+  already gave**, where a cycle of cursors listed forever.
+- **`WithBaseURL`, `LATERE_BASE_URL` and `WithIssuer` refuse an address
+  ending in a bare `?` or holding an escaped slash**, which sent every
+  request to the wrong path.
+- **`latere.TransferTime` does not overflow for a huge length.**
+- **`memory.Client.ExportMemory` reports a connection cut mid-export as
+  `ErrExportIncomplete`**, wrapping the cause, so one error covers every
+  early end; a context that ends is returned as it is.
+- **`evals.Summary.Number` and `Result.DeltaNumber` answer false for a JSON
+  `null`**, rather than a measured zero.
+- **`web.Client.ReadSharedImage` sends no credential**, since the route
+  reads none, so a failing token source no longer fails it.
+- **`messaging.OpenAttachment` writes no more than the attachment's
+  `Size`** and refuses a stream that is longer, where it wrote up to
+  `MaxAttachmentBytes` before comparing the size.
+- **A history range since 1970-01-01T00:00:00Z is refused when it is
+  built**, with an error that suggests `RangeAll`. The notice wrote that
+  time as no time, so every member refused the notice that carried it.
+- **`messaging.Policy.CheckCommit` returns no `*Change` beside the error
+  when it refuses an external join.**
+- **An `mls` leaf index past the tree names no member.** `Group.Member`
+  and `ProposeRemove` report no member for it, and a commit, proposal,
+  sender or Welcome tree that names one is refused with an error. An index
+  of 2^31 or more was read as a smaller leaf's, and `Process` could panic
+  or never return on it.
+- **`mls` checks the lists in a commit, a key package or a tree in time
+  that grows with their length.** Duplicate adds, PSK ids and extension
+  types, capability lookups and unmerged leaves were compared pairwise, so
+  a message of a few megabytes took seconds. A capability list that
+  repeats an entry is still accepted.
+- **`mls` returns an error, not a panic, for content past the largest
+  vector the wire format holds**, in `Process`, `ProposeRemove`, `Export`,
+  `KeyPackage.Seal`, `CreateGroup`, `Commit`, `NewKeyPackage` and
+  `GroupInfo`.
+- **`mls` refuses an external sender index of 2^31 or more on 32-bit
+  platforms**, where it panicked.
+- **`mls` refuses a commit or Welcome with more than 65,535 PSKs**, where
+  the 16-bit count and index wrapped.
+
+### Security
+
+- **A request that carries a credential refuses a redirect from https to
+  http, and drops `Authorization` once a redirect leaves its origin.** Go's
+  client sent the bearer token, or the key with `SendKey`, to the same
+  host on another port and over plain http. The key and actor token
+  exchanges follow the same rule. The caller's own `CheckRedirect` still
+  runs after it. **Breaking**: a redirect from https to http now fails.
+
 ## v0.33.0 - 2026-11-05
 
 ### Changed

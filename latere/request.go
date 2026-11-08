@@ -503,6 +503,9 @@ func (c *Config) attempt(ctx context.Context, r *Request, target string, body []
 		c.hooks.BeforeRequest(req)
 	}
 	client := c.httpClient
+	if bearer != "" && !r.KeepRedirect {
+		client = guardRedirects(client)
+	}
 	if r.KeepRedirect {
 		// A copy of the caller's client that stops at a redirect; the copy
 		// shares its transport, so its connections are reused.
@@ -544,6 +547,60 @@ func permanent(err error) bool {
 	var he x509.HostnameError
 	var ci x509.CertificateInvalidError
 	return errors.As(err, &pe) || errors.As(err, &cv) || errors.As(err, &ua) || errors.As(err, &he) || errors.As(err, &ci)
+}
+
+// maxRedirects is net/http's limit on the redirects one request follows.
+const maxRedirects = 10
+
+// sameOrigin reports whether a and b have the same scheme, host and port.
+func sameOrigin(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && a.Hostname() == b.Hostname() && port(a) == port(b)
+}
+
+// port returns u's port, the scheme's default when it names none.
+func port(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+// guardRedirects returns a copy of hc for a request that carries a
+// credential. The copy refuses a redirect from https to http, and drops
+// the Authorization header once a redirect leaves the origin (scheme, host
+// and port) the request was sent to, which net/http alone does only for
+// another host name. It then asks hc's own CheckRedirect, or applies
+// net/http's limit of ten redirects when hc has none. hc itself is not
+// changed, and the copy shares its transport.
+func guardRedirects(hc *http.Client) *http.Client {
+	guarded := *hc
+	check := hc.CheckRedirect
+	guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 {
+			if prev := via[len(via)-1]; prev.URL.Scheme == "https" && req.URL.Scheme == "http" {
+				return errors.New("latere: refused a redirect from https to http, which would send the request in the clear")
+			}
+			// An earlier hop away from the first origin also counts, since
+			// net/http copies the headers of the first request to each hop.
+			for _, v := range via {
+				if !sameOrigin(v.URL, via[0].URL) || !sameOrigin(req.URL, via[0].URL) {
+					req.Header.Del("Authorization")
+					break
+				}
+			}
+		}
+		if check != nil {
+			return check(req, via)
+		}
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		return nil
+	}
+	return &guarded
 }
 
 // url joins the base URL, r's path and its query. The path is already

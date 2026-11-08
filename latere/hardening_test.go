@@ -103,3 +103,94 @@ func TestARefusedRedirectIsNotRetried(t *testing.T) {
 		}
 	}
 }
+
+func TestARedirectFromHTTPSToHTTPIsRefusedAndKeepsTheTokenHome(t *testing.T) {
+	var got atomic.Value
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer plain.Close()
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/v1/x", http.StatusFound)
+	}))
+	defer api.Close()
+	hc := api.Client()
+	c, waits := testConfig(t, api, WithHTTPClient(hc))
+	err := c.Do(t.Context(), &Request{Method: "GET", Path: "/v1/x"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "https to http") {
+		t.Fatalf("err = %v, want the refused downgrade", err)
+	}
+	if v, _ := got.Load().(string); v != "" {
+		t.Fatalf("the plain http host was reached with Authorization %q", v)
+	}
+	if len(*waits) != 0 {
+		t.Errorf("a refused redirect was retried")
+	}
+	if hc.CheckRedirect != nil {
+		t.Error("the caller's client was changed")
+	}
+}
+
+func TestARedirectToAnotherPortDropsTheCredential(t *testing.T) {
+	var got atomic.Value
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer other.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/v1/x", http.StatusFound)
+	}))
+	defer api.Close()
+	c, _ := testConfig(t, api)
+	if err := c.Do(t.Context(), &Request{Method: "GET", Path: "/v1/x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got.Load().(string); !ok || v != "" {
+		t.Fatalf("the other port got Authorization %q (reached: %v)", v, ok)
+	}
+}
+
+func TestARedirectKeepsTheCredentialOnTheSameOriginAndAsksTheCallersCheck(t *testing.T) {
+	var auth atomic.Value
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/x" {
+			http.Redirect(w, r, srv.URL+"/v1/y", http.StatusFound)
+			return
+		}
+		auth.Store(r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	var asked atomic.Int32
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { asked.Add(1); return nil }}
+	c, _ := testConfig(t, srv, WithHTTPClient(hc))
+	if err := c.Do(t.Context(), &Request{Method: "GET", Path: "/v1/x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := auth.Load().(string); v != "Bearer key_test" || asked.Load() != 1 {
+		t.Fatalf("Authorization %q after the redirect, caller's check asked %d times", v, asked.Load())
+	}
+}
+
+func TestTokenExchangesRefuseARedirectFromHTTPSToHTTP(t *testing.T) {
+	var reached atomic.Bool
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) }))
+	defer plain.Close()
+	issuer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/token", http.StatusTemporaryRedirect)
+	}))
+	defer issuer.Close()
+	kt, err := NewKeyTokens("pat_x", WithIssuer(issuer.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewConfig(WithBaseURL("https://api.example.com"), WithTokenSource(kt), WithHTTPClient(issuer.Client())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kt.Token(t.Context()); err == nil || reached.Load() {
+		t.Fatalf("err = %v, the plain host was reached: %v", err, reached.Load())
+	}
+}

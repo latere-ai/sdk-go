@@ -447,7 +447,7 @@ func exchange(t *transport, req *http.Request, out any) error {
 		t.hooks.BeforeRequest(req)
 	}
 	start := time.Now()
-	resp, err := t.client.Do(req)
+	resp, err := guardRedirects(t.client).Do(req)
 	if t.hooks.AfterResponse != nil {
 		t.hooks.AfterResponse(req, resp, err, time.Since(start))
 	}

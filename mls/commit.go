@@ -278,7 +278,15 @@ func (p *publicState) checkKeyPackage(cfg *Config, kp *keyPackage, exts []Extens
 	if err := kp.verify(p.s); err != nil {
 		return err
 	}
-	lt := kp.leaf.lifetime
+	if err := checkAddLifetime(cfg, kp.leaf.lifetime); err != nil {
+		return err
+	}
+	return p.checkLeafInGroup(cfg, &kp.leaf, 0, exts)
+}
+
+// checkAddLifetime checks an added key package's lifetime against the
+// clock and Config.MaxLifetime.
+func checkAddLifetime(cfg *Config, lt Lifetime) error {
 	now := uint64(cfg.now().Unix())
 	if now < lt.NotBefore || now > lt.NotAfter {
 		return commitErr("an add's key package is outside its lifetime")
@@ -286,7 +294,19 @@ func (p *publicState) checkKeyPackage(cfg *Config, kp *keyPackage, exts []Extens
 	if cfg.MaxLifetime > 0 && lt.NotAfter-lt.NotBefore > uint64(cfg.MaxLifetime/time.Second) {
 		return commitErr("an add's key package has a lifetime longer than allowed")
 	}
-	return p.checkLeafInGroup(cfg, &kp.leaf, 0, exts)
+	return nil
+}
+
+// checkCredential asks the application whether a leaf's credential is
+// valid for its signature key.
+func (c *Config) checkCredential(l *leafNode) error {
+	if c.CheckCredential == nil {
+		return nil
+	}
+	if err := c.CheckCredential(l.credential, l.signatureKey); err != nil {
+		return fmt.Errorf("mls: credential: %w", err)
+	}
+	return nil
 }
 
 // checkLeafInGroup checks a leaf the group takes in against itself, the
@@ -295,10 +315,8 @@ func (p *publicState) checkLeafInGroup(cfg *Config, l *leafNode, leafIndex uint3
 	if err := checkLeafSelf(p.s, l, p.ctx.groupID, leafIndex); err != nil {
 		return err
 	}
-	if cfg.CheckCredential != nil {
-		if err := cfg.CheckCredential(l.credential, l.signatureKey); err != nil {
-			return fmt.Errorf("mls: credential: %w", err)
-		}
+	if err := cfg.checkCredential(l); err != nil {
+		return err
 	}
 	return checkLeafSupports(l, exts)
 }
@@ -741,7 +759,16 @@ type CommitOptions struct {
 	// IncludePending covers the pending proposals too, by reference,
 	// leaving out those that conflict with the others: this member's
 	// own removal, an update or remove of a member the commit removes,
-	// a repeated add or PSK, and a second extensions change.
+	// a repeated add or PSK, and a second extensions change. It leaves
+	// out, as RFC 9420, Section 12.2 has a committer do with an invalid
+	// proposal, an add or an update that no longer passes the checks that
+	// depend on the time of the commit: an add whose key package has
+	// expired or is not valid yet, and a credential Config.CheckCredential
+	// or Config.CheckSuccessor now refuses. A proposal left out stays
+	// pending until the commit is merged, which clears every pending
+	// proposal, and no one else is told; Changes.Proposals lists those the
+	// commit covers. A proposal named in Add or Remove is not left out
+	// but fails the commit.
 	IncludePending bool
 	// AuthenticatedData travels with the commit in the clear.
 	AuthenticatedData []byte
@@ -795,6 +822,9 @@ func (g *Group) Commit(opts CommitOptions) (_ *StagedCommit, err error) {
 			}
 			rp := resolvedProposal{p: pp.proposal, sender: pp.sender, ref: pp.ref}
 			taken.add(rp)
+			if !g.stillValid(rp) {
+				continue // left out, as Section 12.2 has a committer do
+			}
 			props = append(props, rp)
 			list = append(list, proposalOrRef{reference: pp.ref})
 		}
@@ -906,6 +936,27 @@ func (g *Group) Commit(opts CommitOptions) (_ *StagedCommit, err error) {
 		return nil, errors.New("mls: a commit that adds no one has no Welcome to carry extensions")
 	}
 	return sc, nil
+}
+
+// stillValid reports whether a pending proposal passes the checks of an
+// add or an update that depend on the time of the commit: the key
+// package's lifetime and the application's credential checks, which the
+// proposal passed when it arrived. The rest of a proposal's checks do not
+// change within an epoch and run when the commit applies it.
+func (g *Group) stillValid(rp resolvedProposal) bool {
+	switch rp.p.typ {
+	case proposalAdd:
+		l := &rp.p.add.leaf
+		return checkAddLifetime(&g.cfg, l.lifetime) == nil && g.cfg.checkCredential(l) == nil
+	case proposalUpdate:
+		old := g.tree.leaf(rp.sender.index)
+		if old == nil {
+			return false
+		}
+		l := rp.p.update
+		return g.cfg.checkCredential(l) == nil && g.cfg.successor(old.credential, l.credential) == nil
+	}
+	return true
 }
 
 // claims records what the proposals of a commit under construction

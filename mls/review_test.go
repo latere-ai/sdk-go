@@ -1133,3 +1133,120 @@ func TestProposeRemoveBoundsAuthenticatedData(t *testing.T) {
 		t.Errorf("ProposeRemove with authenticated data: %v", err)
 	}
 }
+
+// A pending add whose key package expires before the commit does not
+// block the group: Commit with IncludePending leaves it out, and the
+// proposal is gone once that commit is merged (RFC 9420, Section 12.2).
+func TestCommitLeavesOutAPendingAddThatExpired(t *testing.T) {
+	now := time.Now()
+	cfg := Config{PublicHandshake: true, Now: func() time.Time { return now }}
+	alice, bob := pair(t, cfg)
+
+	dave := newClient(t, testSuite, "dave")
+	short, _, err := NewKeyPackage(dave.signer, dave.cred, KeyPackageOptions{
+		Lifetime: Lifetime{NotBefore: uint64(now.Add(-time.Hour).Unix()), NotAfter: uint64(now.Add(time.Minute).Unix())},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kp := short.kp
+	g := bob.group
+	prop, err := g.protect(&authenticatedContent{wireFormat: WireFormatPublicMessage, content: framedContent{
+		groupID: g.ctx.groupID, epoch: g.ctx.epoch, sender: sender{typ: senderMember, index: g.priv.leaf},
+		contentType: contentProposal, proposal: &proposal{typ: proposalAdd, add: &kp},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.group.Process(prop); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err := alice.group.Encrypt([]byte("hi"), nil); !errors.Is(err, ErrPendingProposals) {
+		t.Fatalf("encrypt: %v", err)
+	}
+
+	// The key package named in the commit itself still fails it.
+	if _, err := alice.group.Commit(CommitOptions{Add: []*KeyPackage{short}}); err == nil {
+		t.Error("a commit adding an expired key package by name succeeded")
+	}
+
+	sc, err := alice.group.Commit(CommitOptions{IncludePending: true})
+	if err != nil {
+		t.Fatalf("Commit with IncludePending over an add that expired: %v", err)
+	}
+	if ch := sc.Changes(); len(ch.Added) != 0 || len(ch.Proposals) != 0 {
+		t.Errorf("the commit covers %d proposals and adds %d members, want none", len(ch.Proposals), len(ch.Added))
+	}
+	deliver(t, sc.Message(), bob)
+	if err := alice.group.Merge(sc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.group.Encrypt([]byte("hi"), nil); err != nil {
+		t.Errorf("Encrypt after the merge: %v", err)
+	}
+	if n := len(alice.group.pending); n != 0 {
+		t.Errorf("%d proposals pending after the merge", n)
+	}
+}
+
+// A pending update whose credential the application refuses by the time
+// of the commit is left out, and a pending add that is still valid is
+// covered.
+func TestCommitLeavesOutAPendingUpdateThatIsNoLongerAccepted(t *testing.T) {
+	refuseBob := false
+	cfg := Config{PublicHandshake: true, CheckCredential: func(c Credential, _ []byte) error {
+		if refuseBob && string(c.Identity) == "bob" {
+			return errors.New("bob's credential is no longer valid")
+		}
+		return nil
+	}}
+	alice, bob, carol := trio(t, cfg)
+	dave := newClient(t, testSuite, "dave")
+
+	// Bob proposes an update of his leaf and Carol proposes adding Dave.
+	b := bob.group
+	_, encPub, err := b.s.generateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := *b.tree.leaf(b.priv.leaf)
+	leaf.source, leaf.encryptionKey, leaf.parentHash = leafSourceUpdate, encPub, nil
+	if err := leaf.sign(b.s, bob.signer, b.ctx.groupID, b.priv.leaf); err != nil {
+		t.Fatal(err)
+	}
+	propose := func(g *Group, pr *proposal) {
+		t.Helper()
+		msg, err := g.protect(&authenticatedContent{wireFormat: WireFormatPublicMessage, content: framedContent{
+			groupID: g.ctx.groupID, epoch: g.ctx.epoch, sender: sender{typ: senderMember, index: g.priv.leaf},
+			contentType: contentProposal, proposal: pr,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := alice.group.Process(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := dave.kp.kp
+	propose(b, &proposal{typ: proposalUpdate, update: &leaf})
+	propose(carol.group, &proposal{typ: proposalAdd, add: &add})
+	if n := len(alice.group.pending); n != 2 {
+		t.Fatalf("%d proposals pending, want 2", n)
+	}
+
+	refuseBob = true
+	sc, err := alice.group.Commit(CommitOptions{IncludePending: true})
+	if err != nil {
+		t.Fatalf("Commit with IncludePending over an update that is no longer accepted: %v", err)
+	}
+	ch := sc.Changes()
+	if len(ch.Added) != 1 || string(ch.Added[0].Credential.Identity) != "dave" {
+		t.Errorf("the commit adds %v, want dave", ch.Added)
+	}
+	for _, p := range ch.Proposals {
+		if p.Kind == ProposalUpdate {
+			t.Error("the commit covers bob's update")
+		}
+	}
+}

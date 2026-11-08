@@ -20,45 +20,32 @@ work; the README says how to use them.
 
 ## Layout
 
+The packages and what imports what. A program imports the capability
+packages it uses; everything that calls the API goes through the core.
+
 ```mermaid
 flowchart TD
-    agents --> latere
-    account --> latere
-    memory --> latere
-    apps --> latere
-    connections --> latere
-    evals --> latere
-    storage --> latere
-    llm --> latere
-    llm --> wire[llm/wire]
-    agents --> routine[agents/routine]
-    web --> latere
-    signin --> latere
-    latere --> sse[internal/sse]
-    app[your program] --> agents
-    app --> account
-    app --> memory
-    app --> apps
-    app --> connections
-    app --> evals
-    app --> storage
-    app --> llm
-    app --> web
+    app["your program"] --> caps["capability packages:<br/>agents, account, apps, connections, evals,<br/>memory, oversight, storage, llm, web"]
     app -. a person's sign-in .-> signin
-    gateway[the Lux gateway's codec] --> wire
-    server[a server that applies routines] --> routine
-    app --> mls
-    ds[a delivery service] --> mls
     app --> messaging
-    ds --> messaging
+    app --> mls
+    caps --> latere["latere, the core"]
+    signin --> latere
+    messaging --> latere
+    latere --> sse["internal/sse"]
+    caps -. llm's stream .-> sse
+    caps --> types["data types alone:<br/>llm/wire, agents/routine, attachment"]
+    messaging --> types
     messaging --> mls
-    messaging --> attachment
-    agents --> attachment
+    others["the Lux gateway's codec,<br/>a server that applies routines"] --> types
+    ds["a delivery service"] --> messaging
+    ds --> mls
 ```
 
 `latere` is the core: configuration, credentials, the error type, the
 request loop, pagination and streams. A capability package (`agents`,
-`account`, `apps`, `connections`, `evals`, `llm`, `memory`, `storage`, `web`, and those to come) holds typed
+`account`, `apps`, `connections`, `evals`, `llm`, `memory`, `oversight`,
+`storage` and `web`) holds typed
 models and one method per endpoint, and calls the API only through
 `Config.Do`, `Config.Open`, `Config.Stream` and `latere.Items`. `signin` is separate
 because most programs, those that run with a key, never sign a person in;

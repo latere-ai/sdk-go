@@ -94,6 +94,7 @@
 //	agents.FireTrigger                the API forgets a firing's key on a server error
 //	agents.RunRoutine                 a routine's run is a firing of its trigger
 //	apps.CreateApp, apps.Invite       the apps API takes no key yet
+//	apps.UpdateApp, a rename          a repeat goes to the old address, which is gone
 //	connections.ConfirmConnection     a finished sign-in answers 410 to a repeat
 //	connections.ReconnectConnection   a repeat replaces the sign-in it started
 //	storage.StartUpload               the storage API takes no key; an open upload lapses

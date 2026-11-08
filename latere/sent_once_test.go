@@ -109,6 +109,10 @@ func TestTheCallsSentOnceAndThePatchesRetried(t *testing.T) {
 			_, err := me.AddMemory(ctx, &memory.AddMemoryParams{Description: title})
 			return err
 		}, 1},
+		"UpdateApp, a rename": {func(ctx context.Context) error {
+			_, err := ap.UpdateApp(ctx, "hello", &apps.UpdateAppParams{Slug: "hello-2"})
+			return err
+		}, 1},
 		"RestoreMemory": {func(ctx context.Context) error {
 			_, err := me.RestoreMemory(ctx, memory.Ref{ID: "trains"})
 			return err

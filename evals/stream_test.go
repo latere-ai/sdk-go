@@ -212,3 +212,23 @@ func TestDecodeNamesTheEvent(t *testing.T) {
 		t.Errorf("Decode: %v", err)
 	}
 }
+
+func TestAFrameWithNoDataIsSkipped(t *testing.T) {
+	c := streamClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "id: 7\n\n")
+		fmt.Fprint(w, "id: 8\nevent: cell\n\n")
+		fmt.Fprint(w, event(9, "cell", `{"id":"cel_1"}`))
+		fmt.Fprint(w, event(0, "end", `{"state":"complete"}`))
+	})
+	var seqs []int64
+	for ev, err := range c.StreamEvents(t.Context(), "exp_1", nil) {
+		if err != nil {
+			t.Fatalf("the stream ended with %v", err)
+		}
+		seqs = append(seqs, ev.Seq)
+	}
+	if len(seqs) != 2 || seqs[0] != 9 {
+		t.Errorf("events %v, want the cell 9 then the end", seqs)
+	}
+}

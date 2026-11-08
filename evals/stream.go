@@ -228,7 +228,8 @@ const (
 //
 // An id the caller's context holds no experiment by yields an error
 // matching latere.ErrNotFound before any event. A refusal once the stream
-// is open is a *StreamError, the last item.
+// is open is a *StreamError, the last item. A frame that carries no data
+// and is not the end or an error is skipped.
 func (c *Client) StreamEvents(ctx context.Context, id string, params *StreamEventsParams) iter.Seq2[*StreamEvent, error] {
 	return func(yield func(*StreamEvent, error) bool) {
 		p, err := experimentPath(id, "/stream")
@@ -253,6 +254,10 @@ func (c *Client) StreamEvents(ctx context.Context, id string, params *StreamEven
 			case frameError:
 				yield(nil, streamError(frame.Data))
 				return
+			}
+			if len(frame.Data) == 0 {
+				// A frame with no data dispatches no event.
+				continue
 			}
 			ev, err := decodeFrame(frame)
 			if !yield(ev, err) || err != nil {

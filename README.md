@@ -285,7 +285,7 @@ r, err := ag.CreateRoutine(ctx, &agents.CreateRoutineParams{
 	Instruction:     "Summarize this week's news on climate policy.",
 	Schedule:        &agents.RoutineSchedule{Days: []time.Weekday{time.Monday, time.Thursday}, Hour: 9, Zone: "Europe/Berlin"},
 	PerWeekMicroUSD: 1_000_000, // at most $1 a week
-	IdempotencyKey:  key,       // the same key never makes a second routine
+	IdempotencyKey:  key,       // the same key again replaces this routine, never adds one
 })
 if errors.Is(err, agents.ErrRoutineTitleMissing) {
 	// say so to the person; nothing was sent
@@ -506,7 +506,8 @@ if errors.Is(err, agents.ErrFileUnavailable) {
 ```
 
 Each returns a reader that is yours to close, with the file's own media
-type and its length in bytes before you read any of it: a copy's are the
+type and, when the answer states it, its length in bytes before you read
+any of it (`Size` is -1 when it does not): a copy's are the
 ones its record names, and a working file's are its name's or its leading
 bytes' type and its length when the read began. A copy that is no PNG,
 JPEG, GIF or WebP picture is answered as a download, an HTML page and an
@@ -718,8 +719,8 @@ between You and a project. The package also covers:
 - `ListForgotten` lists what conversations forgot in the last 30 days, and
   `RestoreMemory` brings one back. It is sent once.
 - `ExportMemory` streams a zip of every memory as Markdown files; a zip
-  that stops before its end ends the read with
-  `memory.ErrExportIncomplete`, so a program asks again. `ImportMemory`
+  that stops before its end, or whose connection breaks, ends the read
+  with `memory.ErrExportIncomplete`, so a program asks again. `ImportMemory`
   saves what another assistant remembers, pasted as it answered the
   list's `ImportPrompt`, and leaves out what the scope holds already. It
   is sent once; after a failure, the same text again saves the rest.
@@ -1291,6 +1292,7 @@ again after a failure:
 | `account.CreateProject` | the account API takes no key on it; a repeat makes a second project |
 | `account.StartCheckout` | a repeat opens a second payment page |
 | `apps.CreateApp`, `apps.Invite` | the apps API takes no key yet |
+| `apps.UpdateApp`, when it renames an app | a repeat goes to the old address, which the first one moved; a change that keeps the slug is retried |
 | `connections.ConfirmConnection` | a finished sign-in answers 410 to a repeat |
 | `connections.ReconnectConnection` | a repeat replaces the sign-in the first one started |
 | `storage.StartUpload` | the storage API takes no key; an upload left open lapses by itself |

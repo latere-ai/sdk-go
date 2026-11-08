@@ -5,6 +5,7 @@ package latere
 
 import (
 	"context"
+	"fmt"
 	"iter"
 )
 
@@ -20,13 +21,15 @@ type Page[T any] struct {
 // for the first page with an empty cursor, then with each page's
 // NextCursor while the loop wants more, so a loop that stops early fetches
 // no further page. An error from fetch is yielded once with a zero item,
-// and the iteration ends.
+// and the iteration ends. So does an error that says the server handed back
+// a cursor it already gave in this listing, which would loop for ever.
 //
 // The capability packages build their List methods on it; use it for a
 // list endpoint they do not cover yet.
 func Items[T any](ctx context.Context, fetch func(ctx context.Context, cursor string) (*Page[T], error)) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		cursor := ""
+		seen := map[string]bool{}
 		for {
 			page, err := fetch(ctx, cursor)
 			if err != nil {
@@ -42,6 +45,12 @@ func Items[T any](ctx context.Context, fetch func(ctx context.Context, cursor st
 			if page.NextCursor == "" || page.NextCursor == cursor {
 				return
 			}
+			if seen[page.NextCursor] {
+				var zero T
+				yield(zero, fmt.Errorf("latere: the server gave the cursor %q twice in one listing", page.NextCursor))
+				return
+			}
+			seen[page.NextCursor] = true
 			cursor = page.NextCursor
 		}
 	}

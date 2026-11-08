@@ -29,7 +29,8 @@ type fakeIssuer struct {
 	challenges map[string]string // code -> PKCE challenge
 	refreshes  atomic.Int32
 	polls      atomic.Int32
-	devicePlan []string // the token endpoint's answers to device polls
+	devicePlan []string       // the token endpoint's answers to device polls
+	deviceBody map[string]any // the device authorization answer, when not nil
 	revoked    []string
 	noRefresh  bool
 }
@@ -51,6 +52,10 @@ func newIssuer(t *testing.T) *fakeIssuer {
 	mux.HandleFunc("POST /device/code", func(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("client_id") != "my-app" || !strings.Contains(r.FormValue("scope"), "offline_access") {
 			t.Errorf("device request %v", r.Form)
+		}
+		if f.deviceBody != nil {
+			writeJSON(w, f.deviceBody)
+			return
 		}
 		writeJSON(w, map[string]any{"device_code": "dc_1", "user_code": "ABCD-EFGH", "verification_uri": "https://example.test/device",
 			"verification_uri_complete": "https://example.test/device?code=ABCD-EFGH", "expires_in": 600, "interval": 0})
@@ -563,5 +568,63 @@ func TestEndpointNameDropsTheQuery(t *testing.T) {
 	}
 	if got := endpointName("http://[::1"); got != "the endpoint" {
 		t.Errorf("endpointName of a bad address = %q", got)
+	}
+}
+
+func TestADeviceCodeWithoutALifetimeLastsFifteenMinutes(t *testing.T) {
+	defaultInterval = time.Millisecond
+	for _, expires := range []any{nil, 0, -5} {
+		f := newIssuer(t)
+		f.deviceBody = map[string]any{"device_code": "dc", "user_code": "ABCD", "verification_uri": "https://example.test/device"}
+		if expires != nil {
+			f.deviceBody["expires_in"] = expires
+		}
+		f.devicePlan = []string{"ok"}
+		var shown DeviceCode
+		start := time.Now()
+		if _, err := f.config().Device(t.Context(), func(c DeviceCode) error { shown = c; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if d := shown.ExpiresAt.Sub(start); d < defaultDeviceLifetime || d > defaultDeviceLifetime+time.Minute {
+			t.Errorf("expires_in %v: the code lasts %v, want %v", expires, d, defaultDeviceLifetime)
+		}
+	}
+}
+
+func TestAHugeLifetimeOrIntervalIsClamped(t *testing.T) {
+	f := newIssuer(t)
+	f.deviceBody = map[string]any{"device_code": "dc", "user_code": "ABCD", "verification_uri": "https://example.test/device",
+		"expires_in": int64(1) << 62, "interval": int64(1) << 62}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	var shown DeviceCode
+	start := time.Now()
+	if _, err := f.config().Device(ctx, func(c DeviceCode) error { shown = c; return nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Device = %v, want the deadline", err)
+	}
+	if d := shown.ExpiresAt.Sub(start); d < time.Hour || d > maxDeviceWait+time.Minute {
+		t.Errorf("a huge expires_in gave a lifetime of %v", d)
+	}
+	if seconds(-1) != 0 || seconds(1<<62) != maxDeviceWait || seconds(3) != 3*time.Second {
+		t.Error("seconds does not clamp")
+	}
+}
+
+func TestADeviceSignInEndsWhenTheCodeExpires(t *testing.T) {
+	defaultInterval = 10 * time.Millisecond
+	f := newIssuer(t)
+	f.deviceBody = map[string]any{"device_code": "dc", "user_code": "ABCD", "verification_uri": "https://example.test/device", "expires_in": 1}
+	f.devicePlan = make([]string, 1000)
+	for i := range f.devicePlan {
+		f.devicePlan[i] = "authorization_pending"
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := f.config().Device(ctx, func(DeviceCode) error { return nil })
+	if !errors.Is(err, ErrExpired) {
+		t.Errorf("Device = %v, want ErrExpired", err)
+	}
+	if f.polls.Load() < 2 {
+		t.Errorf("polled %d times before the code ended", f.polls.Load())
 	}
 }

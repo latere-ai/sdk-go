@@ -157,6 +157,31 @@ var (
 	slowDownStep    = 5 * time.Second
 )
 
+const (
+	// defaultDeviceLifetime is how long a device code is taken to last when
+	// the service names no lifetime (RFC 8628 requires one, but a service
+	// that omits it must not make the code look expired already or valid
+	// forever): long enough for a person to find a device and type the
+	// code, short enough that a sign-in nobody finishes ends by itself.
+	defaultDeviceLifetime = 15 * time.Minute
+	// maxDeviceWait bounds the lifetime and the poll interval a service
+	// names, so that a huge value cannot overflow a time.Duration or make
+	// the program wait for years.
+	maxDeviceWait = 24 * time.Hour
+)
+
+// seconds converts a number of seconds from a service to a Duration of at
+// most maxDeviceWait; a negative number is zero.
+func seconds(n int64) time.Duration {
+	if n <= 0 {
+		return 0
+	}
+	if n > int64(maxDeviceWait/time.Second) {
+		return maxDeviceWait
+	}
+	return time.Duration(n) * time.Second
+}
+
 // A DeviceCode is what Device asks the person to do: open VerificationURI
 // on any device and enter UserCode.
 type DeviceCode struct {
@@ -177,7 +202,9 @@ type DeviceCode struct {
 // entered it and returns the tokens. One failed poll, on the network or of
 // a service that is down, is tolerated, and the next poll decides. It
 // returns an error matching ErrDenied when the person declines, ErrExpired
-// when the code expires first, and ctx's error when ctx ends.
+// when the code expires first, whether the service says so or the code's
+// lifetime ends (15 minutes when the service names none), and ctx's error
+// when ctx ends.
 func (c *Config) Device(ctx context.Context, prompt func(DeviceCode) error) (*Token, error) {
 	if prompt == nil {
 		return nil, errors.New("signin: Device: prompt is nil")
@@ -205,7 +232,11 @@ func (c *Config) Device(ctx context.Context, prompt func(DeviceCode) error) (*To
 	if a.DeviceCode == "" || a.UserCode == "" {
 		return nil, errors.New("signin: Device: the service returned no code")
 	}
-	expires := start.Add(time.Duration(a.ExpiresIn) * time.Second)
+	lifetime := seconds(a.ExpiresIn)
+	if lifetime == 0 {
+		lifetime = defaultDeviceLifetime
+	}
+	expires := start.Add(lifetime)
 	if err := prompt(DeviceCode{
 		UserCode:                a.UserCode,
 		VerificationURI:         a.VerificationURI,
@@ -214,18 +245,28 @@ func (c *Config) Device(ctx context.Context, prompt func(DeviceCode) error) (*To
 	}); err != nil {
 		return nil, fmt.Errorf("signin: Device: prompt: %w", err)
 	}
-	interval := time.Duration(a.Interval) * time.Second
-	if interval <= 0 {
+	interval := seconds(a.Interval)
+	if interval == 0 {
 		interval = defaultInterval
 	}
 	failed := false
 	for {
-		t := time.NewTimer(interval)
+		// Wait for the interval, or for the code's end when that comes
+		// first: a code that has expired ends the sign-in without another
+		// poll.
+		wait := min(interval, time.Until(expires))
+		if wait <= 0 {
+			return nil, fmt.Errorf("signin: Device: %w", ErrExpired)
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return nil, ctx.Err()
 		case <-t.C:
+		}
+		if !time.Now().Before(expires) {
+			return nil, fmt.Errorf("signin: Device: %w", ErrExpired)
 		}
 		tok, err := c.token(ctx, url.Values{
 			"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
@@ -241,7 +282,7 @@ func (c *Config) Device(ctx context.Context, prompt func(DeviceCode) error) (*To
 		switch {
 		case errors.As(err, &oe) && oe.Code == "authorization_pending":
 		case errors.As(err, &oe) && oe.Code == "slow_down":
-			interval += slowDownStep
+			interval = min(interval+slowDownStep, maxDeviceWait)
 		case errors.As(err, &oe) && oe.StatusCode < http.StatusInternalServerError:
 			return nil, err
 		case failed:

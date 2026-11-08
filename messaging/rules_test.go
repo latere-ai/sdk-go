@@ -576,3 +576,27 @@ func TestLatere(t *testing.T) {
 		t.Fatalf("change %+v", ch)
 	}
 }
+
+func TestARefusedExternalJoinReturnsNoChange(t *testing.T) {
+	w, alice, _, _ := trio(t)
+	info, err := alice.group.GroupInfo(mls.GroupInfoOptions{RatchetTree: true, ExternalPub: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dave := w.device("dave", "phone") // not a person of the conversation
+	_, msg, err := mls.JoinExternal(info, dave.signer, dave.id.Credential(), mls.ExternalJoinOptions{SupportedExtensions: extensionTypes}, Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := alice.group.Process(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := w.policy().CheckCommit(alice.group, m.Commit.Changes())
+	if !errors.Is(err, ErrRefused) {
+		t.Fatalf("got %v, want a refusal", err)
+	}
+	if ch != nil {
+		t.Fatalf("a refused commit came with a change: %+v", ch)
+	}
+}

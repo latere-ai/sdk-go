@@ -139,7 +139,10 @@ func (p *Policy) CheckCommit(g Group, c mls.Changes) (*Change, error) {
 	}
 	ch := &Change{Before: before.Clone(), After: after.Clone()}
 	if c.ExternalJoin {
-		return ch, p.checkExternalJoin(g.GroupID(), before, c, ch)
+		if err := p.checkExternalJoin(g.GroupID(), before, c, ch); err != nil {
+			return nil, err
+		}
+		return ch, nil
 	}
 	if c.Sender.Kind != mls.SenderMember {
 		return nil, refuse("a commit comes from a member or a joining device")

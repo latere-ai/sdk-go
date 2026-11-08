@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"mime"
 	"net/http"
 
 	"latere.ai/x/sdk-go/internal/sse"
@@ -32,7 +33,8 @@ type Frame struct {
 // header naming the last frame read, so no frame is lost or repeated. It
 // waits between attempts with the configured backoff, and gives up with an
 // error after the configured number of retries in a row on which the
-// server sent nothing. A connection that delivered a frame, or only a
+// server sent nothing of an event stream, and at once when an answer is not
+// one (its Content-Type is not text/event-stream). A connection that delivered a frame, or only a
 // comment such as a keepalive, was being served: a server that closes a
 // quiet stream when the token it was opened with expires is followed for
 // as long as it keeps answering.
@@ -55,6 +57,11 @@ func (c *Config) Stream(ctx context.Context, r *Request, done func(Frame) bool) 
 			resp, err := c.Open(ctx, &req)
 			if err != nil {
 				yield(Frame{}, err)
+				return
+			}
+			if mt, _, perr := mime.ParseMediaType(resp.Header.Get("Content-Type")); perr != nil || mt != "text/event-stream" {
+				closeStream(resp)
+				yield(Frame{}, fmt.Errorf("latere: the answer to the stream of %s is %q, not text/event-stream", r.Path, resp.Header.Get("Content-Type")))
 				return
 			}
 			lastID, heard, finished, stopped, readErr := c.readFrames(resp, done, yield)

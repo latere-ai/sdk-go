@@ -148,3 +148,22 @@ func TestAnEventWithAnIDAndNoDataIsNotReturnedButItsIDIsKept(t *testing.T) {
 		t.Fatalf("LastID = %q, want 7", rd.LastID())
 	}
 }
+
+func TestOnlyFramesIDsAndCommentsAreHeard(t *testing.T) {
+	for in, want := range map[string]bool{
+		"<html>\n\nsign in\n\n": false,
+		": ka\n\n":              true,
+		"id: 1\n\n":             true,
+		"data: x\n\n":           true,
+	} {
+		rd := NewReader(strings.NewReader(in))
+		for {
+			if _, err := rd.Next(); err != nil {
+				break
+			}
+		}
+		if rd.Heard() != want {
+			t.Errorf("Heard after %q = %v, want %v", in, rd.Heard(), want)
+		}
+	}
+}

@@ -103,7 +103,6 @@ func (r *Reader) Next() (Frame, error) {
 		hasData bool
 	)
 	for r.s.Scan() {
-		r.heard = true
 		line := r.s.Text()
 		if r.first {
 			line = strings.TrimPrefix(line, "\ufeff")
@@ -112,6 +111,7 @@ func (r *Reader) Next() (Frame, error) {
 		if line == "" {
 			if hasData {
 				f.Data = data.Bytes()
+				r.heard = true
 				return f, nil
 			}
 			// A blank line after only comments or unknown fields ends
@@ -121,6 +121,7 @@ func (r *Reader) Next() (Frame, error) {
 		}
 		started = true
 		if strings.HasPrefix(line, ":") {
+			r.heard = true
 			continue
 		}
 		field, value, _ := strings.Cut(line, ":")
@@ -129,6 +130,7 @@ func (r *Reader) Next() (Frame, error) {
 		case "id":
 			f.ID = value
 			r.lastID = value
+			r.heard = true
 		case "event":
 			f.Event = value
 		case "data":

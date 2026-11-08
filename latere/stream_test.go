@@ -429,3 +429,39 @@ func TestStreamResumesFromTheIDOfAnEventWithNoData(t *testing.T) {
 		t.Errorf("connections resumed after %q, want the empty event's id", resumes)
 	}
 }
+
+func TestStreamGivesUpOnAnAnswerThatIsNotAnEventStream(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<html>\nsign in\n</html>\n")
+	}))
+	defer srv.Close()
+	c, _ := testConfig(t, srv)
+	var err error
+	for _, e := range c.Stream(t.Context(), &Request{Method: http.MethodGet, Path: "/v1/stream"}, nil) {
+		err = e
+	}
+	if err == nil || !strings.Contains(err.Error(), "text/html") || calls.Load() != 1 {
+		t.Fatalf("err = %v after %d connections; want one connection and an error naming the type", err, calls.Load())
+	}
+}
+
+func TestStreamGivesUpOnLinesThatAreNoEventStream(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "<html>\nsign in\n\n</html>\n")
+	}))
+	defer srv.Close()
+	c, _ := testConfig(t, srv)
+	var err error
+	for _, e := range c.Stream(t.Context(), &Request{Method: http.MethodGet, Path: "/v1/stream"}, nil) {
+		err = e
+	}
+	if err == nil || calls.Load() != int32(c.maxRetries+1) {
+		t.Fatalf("err = %v after %d connections; want a give-up after the retries", err, calls.Load())
+	}
+}

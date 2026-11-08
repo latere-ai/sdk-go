@@ -94,6 +94,11 @@ func (c *Client) StartUpload(ctx context.Context, params *StartUploadParams) (*U
 // An UploadError is an upload in parts that failed once it was open: the
 // upload's id, and why. UploadFile gives such an upload up; one it could
 // not give up lapses by itself at its ExpiresAt.
+//
+// When the completion failed on the network, with no answer, the API may
+// have finished the upload before the connection broke, so the file may
+// exist although the error says the upload failed: check with StatFile
+// before uploading again.
 type UploadError struct {
 	// ID names the upload, for AbortUpload.
 	ID string
@@ -235,6 +240,11 @@ const defaultParallel = 4
 // When a part fails after its retries, the parts on their way are
 // stopped; when a part or the completion fails, the upload is given up,
 // and the error is an *UploadError naming it.
+//
+// A completion that fails on the network, with no answer, is not sent
+// again, since the API may have finished the upload: the error is then an
+// *UploadError, yet the file may exist. Check with StatFile before
+// uploading it again.
 func (c *Client) UploadFile(ctx context.Context, owner, path string, content io.ReaderAt, size int64, opts *UploadOptions) (*File, error) {
 	if content == nil {
 		return nil, errors.New("storage: UploadFile has no content")

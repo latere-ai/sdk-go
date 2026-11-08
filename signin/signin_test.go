@@ -110,6 +110,15 @@ func (f *fakeIssuer) token(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if i < len(f.devicePlan) && f.devicePlan[i] == "limited" {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+			return
+		}
+		if i < len(f.devicePlan) && f.devicePlan[i] == "timeout" {
+			http.Error(w, "timed out", http.StatusRequestTimeout)
+			return
+		}
 		if i < len(f.devicePlan) && f.devicePlan[i] != "ok" {
 			oauthError(w, http.StatusBadRequest, f.devicePlan[i], "")
 			return
@@ -626,5 +635,49 @@ func TestADeviceSignInEndsWhenTheCodeExpires(t *testing.T) {
 	}
 	if f.polls.Load() < 2 {
 		t.Errorf("polled %d times before the code ended", f.polls.Load())
+	}
+}
+
+func TestADeviceSignInSlowsDownOnA429(t *testing.T) {
+	defaultInterval, slowDownStep = time.Millisecond, time.Millisecond
+	f := newIssuer(t)
+	f.devicePlan = []string{"limited", "ok"}
+	start := time.Now()
+	if _, err := f.config().Device(t.Context(), func(DeviceCode) error { return nil }); err != nil {
+		t.Fatalf("a 429 ended the sign-in: %v", err)
+	}
+	if d := time.Since(start); d < time.Second {
+		t.Errorf("the poll after a 429 with Retry-After: 1 came after %v", d)
+	}
+	if f.polls.Load() != 2 {
+		t.Errorf("polled %d times, want 2", f.polls.Load())
+	}
+}
+
+func TestADeviceSignInTreatsA408AsOneFailedPoll(t *testing.T) {
+	defaultInterval, slowDownStep = time.Millisecond, time.Millisecond
+	f := newIssuer(t)
+	f.devicePlan = []string{"timeout", "ok"}
+	if _, err := f.config().Device(t.Context(), func(DeviceCode) error { return nil }); err != nil {
+		t.Errorf("a 408 ended the sign-in: %v", err)
+	}
+	f = newIssuer(t)
+	f.devicePlan = []string{"timeout", "timeout", "ok"}
+	if _, err := f.config().Device(t.Context(), func(DeviceCode) error { return nil }); err == nil {
+		t.Error("two 408 answers in a row did not end the sign-in")
+	}
+}
+
+func TestRetryAfterIsReadInSecondsOrAsADate(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for v, want := range map[string]time.Duration{
+		"": 0, "7": 7 * time.Second, "-3": 0, "soon": 0,
+		now.Add(90 * time.Second).Format(http.TimeFormat): 90 * time.Second,
+		now.Add(-time.Hour).Format(http.TimeFormat):       0,
+		"99999999999": maxDeviceWait,
+	} {
+		if got := retryAfter(v, now); got != want {
+			t.Errorf("retryAfter(%q) = %v, want %v", v, got, want)
+		}
 	}
 }

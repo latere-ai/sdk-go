@@ -200,7 +200,8 @@ type DeviceCode struct {
 // program in a terminal or on a machine without a browser (RFC 8628). It
 // calls prompt with the code to show, then waits until the person has
 // entered it and returns the tokens. One failed poll, on the network or of
-// a service that is down, is tolerated, and the next poll decides. It
+// a service that is down or timed out (408), is tolerated, and the next
+// poll decides. An answer of 429 slows the polling as "slow_down" does. It
 // returns an error matching ErrDenied when the person declines, ErrExpired
 // when the code expires first, whether the service says so or the code's
 // lifetime ends (15 minutes when the service names none), and ctx's error
@@ -283,7 +284,11 @@ func (c *Config) Device(ctx context.Context, prompt func(DeviceCode) error) (*To
 		case errors.As(err, &oe) && oe.Code == "authorization_pending":
 		case errors.As(err, &oe) && oe.Code == "slow_down":
 			interval = min(interval+slowDownStep, maxDeviceWait)
-		case errors.As(err, &oe) && oe.StatusCode < http.StatusInternalServerError:
+		case errors.As(err, &oe) && oe.StatusCode == http.StatusTooManyRequests:
+			// A rate-limited poll leaves the code valid: slow down as for
+			// "slow_down", and wait out the Retry-After the service names.
+			interval = min(max(interval+slowDownStep, oe.retryAfter), maxDeviceWait)
+		case errors.As(err, &oe) && oe.StatusCode < http.StatusInternalServerError && oe.StatusCode != http.StatusRequestTimeout:
 			return nil, err
 		case failed:
 			return nil, fmt.Errorf("signin: Device: polling failed twice in a row: %w", err)

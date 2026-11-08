@@ -50,6 +50,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -124,6 +125,10 @@ type Error struct {
 	// beside the description, such as the grant a key's create refused;
 	// empty when the service gave none.
 	Detail string
+
+	// retryAfter is how long the service asked to wait before trying
+	// again, from the Retry-After header; zero when it did not say.
+	retryAfter time.Duration
 }
 
 // Error returns the code and the description.
@@ -240,7 +245,7 @@ func send(hc *http.Client, req *http.Request, out any) error {
 			Message     string `json:"message"`
 			Detail      string `json:"detail"`
 		}
-		e := &Error{StatusCode: resp.StatusCode}
+		e := &Error{StatusCode: resp.StatusCode, retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 		if json.Unmarshal(body, &oe, foreignJSON) == nil && oe.Error != "" {
 			e.Code, e.Description, e.Detail = oe.Error, oe.Description, oe.Detail
 			if e.Description == "" {
@@ -258,6 +263,22 @@ func send(hc *http.Client, req *http.Request, out any) error {
 		return fmt.Errorf("decoding the answer: %w", err)
 	}
 	return nil
+}
+
+// retryAfter reads a Retry-After header, in seconds or as an HTTP date, as a
+// wait of at most maxDeviceWait; zero when the header is absent, malformed
+// or in the past.
+func retryAfter(v string, now time.Time) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return seconds(n)
+	}
+	if at, err := http.ParseTime(v); err == nil {
+		return min(max(at.Sub(now), 0), maxDeviceWait)
+	}
+	return 0
 }
 
 // postForm sends form to endpoint and decodes the answer into out. It never

@@ -369,3 +369,38 @@ func TestTokenExchangesUseTheConfigsTransport(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestResetDropsAnExchangeAlreadyInFlight(t *testing.T) {
+	release := make(chan struct{})
+	var n atomic.Int32
+	src := TokenSourceFunc(func(ctx context.Context) (Token, error) {
+		if n.Add(1) == 1 {
+			<-release
+			return Token{Value: "stale", Expiry: time.Now().Add(time.Hour)}, nil
+		}
+		return Token{Value: "fresh", Expiry: time.Now().Add(time.Hour)}, nil
+	})
+	r := ReuseToken(src, time.Second)
+	first := make(chan Token, 1)
+	go func() {
+		tk, err := r.Token(context.Background())
+		if err != nil {
+			t.Error(err)
+		}
+		first <- tk
+	}()
+	for n.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	r.Reset()
+	during, err := r.Token(context.Background())
+	if err != nil || during.Value != "fresh" {
+		t.Fatalf("a Token call after Reset = %q, %v; want a new exchange", during.Value, err)
+	}
+	close(release)
+	<-first
+	tk, err := r.Token(context.Background())
+	if err != nil || tk.Value != "fresh" {
+		t.Fatalf("after the old exchange finished, Token = %q, %v; want the fresh token kept", tk.Value, err)
+	}
+}

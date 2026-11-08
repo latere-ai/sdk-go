@@ -248,11 +248,14 @@ type ReuseTokenSource struct {
 	mu       sync.Mutex
 	token    Token
 	inflight *tokenCall
+	// gen counts the Resets; an exchange that began before one is not kept.
+	gen uint64
 }
 
 // tokenCall is one request to the source that concurrent callers share.
 type tokenCall struct {
 	done  chan struct{}
+	gen   uint64
 	token Token
 	err   error
 }
@@ -282,8 +285,10 @@ func (r *ReuseTokenSource) Token(ctx context.Context) (Token, error) {
 		return t, nil
 	}
 	call := r.inflight
-	if call == nil {
-		call = &tokenCall{done: make(chan struct{})}
+	if call == nil || call.gen != r.gen {
+		// No exchange is running, or the one that is began before a Reset
+		// and answers for a token the caller meant to drop.
+		call = &tokenCall{done: make(chan struct{}), gen: r.gen}
 		r.inflight = call
 		// The source is asked with a context detached from this caller's
 		// cancellation and deadline, since other callers share the answer;
@@ -321,10 +326,12 @@ func (r *ReuseTokenSource) fetch(ctx context.Context, call *tokenCall) {
 		a.err = fmt.Errorf("latere: the token source did not answer within %v: %w", r.timeout, ctx.Err())
 	}
 	r.mu.Lock()
-	if a.err == nil {
+	if a.err == nil && call.gen == r.gen {
 		r.token = a.token
 	}
-	r.inflight = nil
+	if r.inflight == call {
+		r.inflight = nil
+	}
 	r.mu.Unlock()
 	call.token, call.err = a.token, a.err
 	close(call.done)
@@ -334,6 +341,7 @@ func (r *ReuseTokenSource) fetch(ctx context.Context, call *tokenCall) {
 func (r *ReuseTokenSource) Reset() {
 	r.mu.Lock()
 	r.token = Token{}
+	r.gen++
 	r.mu.Unlock()
 	if rs, ok := r.source.(Resetter); ok {
 		rs.Reset()

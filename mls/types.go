@@ -73,9 +73,27 @@ func unmarshalExtensions(r *reader) []Extension {
 	return exts
 }
 
+// extensionsFit returns an error when a list of count extensions, the
+// data of the ith being dataLen(i) bytes, encodes to more than a vector
+// holds.
+func extensionsFit(count int, dataLen func(i int) int) error {
+	total := 0
+	for i := range count {
+		total += 2 + vecSize(dataLen(i))
+		if total > maxVarint {
+			return checkVectorLen(total)
+		}
+	}
+	return nil
+}
+
 // uniqueExtensions reports an error when a list names a type twice,
-// which would leave which of the two applies to the reader.
+// which would leave which of the two applies to the reader, or encodes
+// to more than a vector holds.
 func uniqueExtensions(exts []Extension) error {
+	if err := extensionsFit(len(exts), func(i int) int { return len(exts[i].Data) }); err != nil {
+		return err
+	}
 	seen := make(map[ExtensionType]struct{}, len(exts))
 	for _, e := range exts {
 		if _, dup := seen[e.Type]; dup {

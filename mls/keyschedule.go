@@ -81,6 +81,9 @@ func (s *suite) exporter(exporterSecret []byte, label string, context []byte, le
 	if length < 0 || length > MaxExportBytes {
 		return nil, fmt.Errorf("mls: export of %d bytes, the most is %d", length, MaxExportBytes)
 	}
+	if err := checkVectorLen(len(labelPrefix) + len(label)); err != nil {
+		return nil, err
+	}
 	return s.expandWithLabel(s.deriveSecret(exporterSecret, label), "exported", s.hash(context), length), nil
 }
 

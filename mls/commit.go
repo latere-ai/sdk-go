@@ -756,7 +756,8 @@ type CommitOptions struct {
 // member new keys, and stages it. Send StagedCommit.Message, and merge
 // it once the delivery service accepts it; if another commit wins the
 // epoch, discard it and process that one.
-func (g *Group) Commit(opts CommitOptions) (*StagedCommit, error) {
+func (g *Group) Commit(opts CommitOptions) (_ *StagedCommit, err error) {
+	defer recoverOverflow(&err)
 	if g.status != statusActive {
 		return nil, ErrInactive
 	}

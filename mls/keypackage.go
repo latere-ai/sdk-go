@@ -50,7 +50,8 @@ type KeyPackageOptions struct {
 
 // NewKeyPackage makes a key package for a client with the credential and
 // signing key, and returns it with its private keys.
-func NewKeyPackage(signer *SignatureKey, cred Credential, opts KeyPackageOptions) (*KeyPackage, *KeyPackageSecrets, error) {
+func NewKeyPackage(signer *SignatureKey, cred Credential, opts KeyPackageOptions) (_ *KeyPackage, _ *KeyPackageSecrets, err error) {
+	defer recoverOverflow(&err)
 	s, err := suiteFor(signer.CipherSuite())
 	if err != nil {
 		return nil, nil, err
@@ -214,7 +215,9 @@ var mlsLabels = []string{"Welcome", "UpdatePathNode"}
 // Seal encrypts plaintext to the key package's init key with
 // EncryptWithLabel, RFC 9420, Section 5.1.3, under an application's
 // label and context, for the client that made it to open with
-// KeyPackageSecrets.Open. The label may not be one MLS uses.
+// KeyPackageSecrets.Open. The label may not be one MLS uses. Seal returns
+// an error when the label, the context or the plaintext is too long for a
+// vector of the wire format, about a gigabyte.
 func (k *KeyPackage) Seal(label string, context, plaintext []byte) ([]byte, error) {
 	if label == "" || slices.Contains(mlsLabels, label) {
 		return nil, fmt.Errorf("mls: %q is not a label for an application", label)

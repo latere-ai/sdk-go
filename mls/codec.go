@@ -32,13 +32,60 @@ func (w *writer) u32(v uint32) { w.b = binary.BigEndian.AppendUint32(w.b, v) }
 func (w *writer) u64(v uint64) { w.b = binary.BigEndian.AppendUint64(w.b, v) }
 func (w *writer) raw(p []byte) { w.b = append(w.b, p...) }
 
+// errVectorTooLong is wrapped by the error for content that would encode
+// as a vector longer than maxVarint.
+var errVectorTooLong = errors.New("mls: content too large to encode")
+
+// checkVectorLen returns an error for a vector of n bytes that a varint
+// length cannot describe.
+func checkVectorLen(n int) error {
+	if n < 0 || n > maxVarint {
+		return fmt.Errorf("%w: a vector of %d bytes, the most is %d", errVectorTooLong, n, maxVarint)
+	}
+	return nil
+}
+
+// vecSize is the size of a vector of n bytes with its length header.
+func vecSize(n int) int {
+	switch {
+	case n < 1<<6:
+		return 1 + n
+	case n < 1<<14:
+		return 2 + n
+	}
+	return 4 + n
+}
+
+// encodeOverflow is the value varint panics with for a length above
+// maxVarint, which recoverOverflow turns into an error.
+type encodeOverflow struct{ n int }
+
+// recoverOverflow turns the panic of an encoding that outgrew a vector
+// into an error in *err, for use in a deferred call. Any other panic goes
+// on.
+func recoverOverflow(err *error) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	o, ok := r.(encodeOverflow)
+	if !ok {
+		panic(r)
+	}
+	*err = checkVectorLen(o.n)
+}
+
 // varint appends n in its shortest varint encoding. Lengths above
-// maxVarint cannot be encoded: the reader bounds what it parses the same
-// way, and the entry points that take a caller's bytes reject anything
-// larger than MaxContentBytes, so reaching it is a bug in this package.
+// maxVarint cannot be encoded, and varint panics with an encodeOverflow
+// for one. The reader bounds what it parses the same way, so a vector the
+// package parsed fits. A call that takes sizes from its caller checks
+// them before encoding (signWithLabel and verifyWithLabel, Export, Seal,
+// and the extension lists); the calls that build a value from several
+// such parts, Commit, CreateGroup, NewKeyPackage and GroupInfo, return an
+// error for a panic of this kind.
 func (w *writer) varint(n int) {
 	if n < 0 || n > maxVarint {
-		panic(fmt.Sprintf("mls: vector length %d cannot be encoded", n))
+		panic(encodeOverflow{n})
 	}
 	switch {
 	case n < 1<<6:

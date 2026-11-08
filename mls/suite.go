@@ -217,6 +217,18 @@ func (s *suite) open(key, nonce, aad, ciphertext []byte) ([]byte, error) {
 	return pt, nil
 }
 
+// checkSignInput returns an error when SignContent would have to write
+// the label or the content as a vector longer than a varint describes.
+// The content of a received message is bounded by the message, which a
+// transport may let reach a gigabyte, so this is a check on input and
+// not on this package's own use.
+func checkSignInput(label string, contentLen int) error {
+	if err := checkVectorLen(len(labelPrefix) + len(label)); err != nil {
+		return err
+	}
+	return checkVectorLen(contentLen)
+}
+
 // signContent is the SignContent of RFC 9420, Section 5.1.2.
 func signContent(label string, content []byte) []byte {
 	return encode(func(w *writer) {
@@ -228,6 +240,9 @@ func signContent(label string, content []byte) []byte {
 func (s *suite) signWithLabel(key *SignatureKey, label string, content []byte) ([]byte, error) {
 	if key == nil || key.suite != s.id {
 		return nil, errors.New("mls: signature key is for another cipher suite")
+	}
+	if err := checkSignInput(label, len(content)); err != nil {
+		return nil, err
 	}
 	msg := signContent(label, content)
 	if s.sigCurve == nil {
@@ -242,6 +257,9 @@ func (s *suite) signWithLabel(key *SignatureKey, label string, content []byte) (
 var errSignature = errors.New("mls: signature does not verify")
 
 func (s *suite) verifyWithLabel(pub []byte, label string, content, sig []byte) error {
+	if err := checkSignInput(label, len(content)); err != nil {
+		return err
+	}
 	msg := signContent(label, content)
 	if s.sigCurve == nil {
 		if len(pub) != ed25519.PublicKeySize {
@@ -286,6 +304,23 @@ func (s *suite) checkSignaturePublicKey(pub []byte) error {
 	return nil
 }
 
+// checkEncryptInput returns an error when the label or context of
+// EncryptWithLabel, or a plaintext of the given length with its HPKE tag
+// in the ciphertext, would not fit a vector.
+func checkEncryptInput(label string, contextLen, plaintextLen int) error {
+	if err := checkVectorLen(len(labelPrefix) + len(label)); err != nil {
+		return err
+	}
+	if err := checkVectorLen(contextLen); err != nil {
+		return err
+	}
+	return checkVectorLen(plaintextLen + hpkeTagSize)
+}
+
+// hpkeTagSize is the length of the AEAD tag every suite's HPKE
+// ciphertext ends in.
+const hpkeTagSize = 16
+
 // encryptContext is the HPKE info of EncryptWithLabel, RFC 9420,
 // Section 5.1.3.
 func encryptContext(label string, context []byte) []byte {
@@ -298,6 +333,9 @@ func encryptContext(label string, context []byte) []byte {
 // encryptWithLabel seals plaintext to an HPKE public key in base mode
 // and returns the KEM output and the ciphertext.
 func (s *suite) encryptWithLabel(pub []byte, label string, context, plaintext []byte) (kemOutput, ciphertext []byte, err error) {
+	if err := checkEncryptInput(label, len(context), len(plaintext)); err != nil {
+		return nil, nil, err
+	}
 	pk, err := s.kem.NewPublicKey(pub)
 	if err != nil {
 		return nil, nil, fmt.Errorf("mls: HPKE public key: %w", err)
@@ -340,6 +378,9 @@ func (s *suite) hpkePrivateKey(priv []byte) (hpke.PrivateKey, error) {
 }
 
 func (s *suite) decryptWithLabel(priv []byte, label string, context, kemOutput, ciphertext []byte) ([]byte, error) {
+	if err := checkEncryptInput(label, len(context), 0); err != nil {
+		return nil, err
+	}
 	sk, err := s.hpkePrivateKey(priv)
 	if err != nil {
 		return nil, err

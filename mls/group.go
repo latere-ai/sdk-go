@@ -13,7 +13,11 @@ import (
 )
 
 // MaxContentBytes is the largest application message, authenticated
-// data or group ID the package encrypts or sends.
+// data or group ID the package encrypts or sends: a call that takes one
+// returns an error for a longer value. Extension data and credentials
+// have no limit of their own; a list of extensions is limited by the
+// 2^30-1 bytes a vector of the wire format holds, and a call given a
+// value that makes any part of its output longer returns an error.
 const MaxContentBytes = 1 << 24
 
 // ResumptionPSKEpochs is how many epochs' resumption PSKs a group keeps,
@@ -207,7 +211,8 @@ type CreateOptions struct {
 // CreateGroup starts a group with one member, its creator, in epoch 0.
 // The group ID must not be shared with another group; a random value of
 // 32 bytes serves.
-func CreateGroup(groupID []byte, signer *SignatureKey, cred Credential, opts CreateOptions, cfg Config) (*Group, error) {
+func CreateGroup(groupID []byte, signer *SignatureKey, cred Credential, opts CreateOptions, cfg Config) (_ *Group, err error) {
+	defer recoverOverflow(&err)
 	s, err := suiteFor(signer.CipherSuite())
 	if err != nil {
 		return nil, err
@@ -291,7 +296,9 @@ func (g *Group) EpochAuthenticator() []byte { return bytes.Clone(g.es.authentica
 
 // Export derives a secret of length bytes for the label and context from
 // the epoch, MLS-Exporter of RFC 9420, Section 8.5. Every member of the
-// epoch derives the same secret, and nobody outside it can.
+// epoch derives the same secret, and nobody outside it can. It returns an
+// error for a length over MaxExportBytes or a label too long for a vector
+// of the wire format, about a gigabyte.
 func (g *Group) Export(label string, context []byte, length int) ([]byte, error) {
 	if g.status != statusActive {
 		return nil, ErrInactive
@@ -605,6 +612,9 @@ func (g *Group) handshakeWireFormat() WireFormat {
 func (g *Group) ProposeRemove(leaf uint32, authenticatedData []byte) ([]byte, error) {
 	if g.status != statusActive {
 		return nil, ErrInactive
+	}
+	if len(authenticatedData) > MaxContentBytes {
+		return nil, errors.New("mls: authenticated data larger than MaxContentBytes")
 	}
 	if g.tree.leaf(leaf) == nil {
 		return nil, fmt.Errorf("mls: no member at leaf %d", leaf)

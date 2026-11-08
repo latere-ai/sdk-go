@@ -1057,3 +1057,79 @@ func TestAPathOfTheWrongLengthIsRefusedBeforeItsKeys(t *testing.T) {
 	_, err = g.Process(msg)
 	wantErrContaining(t, "Process", err, "update path has 200 nodes")
 }
+
+// The longest vector the wire format holds is 2^30-1 bytes. The checks
+// below are on lengths, so they run without a gigabyte of memory.
+func TestVectorBoundsAreChecksOnLengths(t *testing.T) {
+	tooLong := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, errVectorTooLong) {
+			t.Errorf("%s: error %v, want one wrapping errVectorTooLong", what, err)
+		}
+	}
+	fits := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	fits("a vector of the longest length", checkVectorLen(maxVarint))
+	tooLong("a vector one byte too long", checkVectorLen(maxVarint+1))
+	tooLong("a negative length", checkVectorLen(-1))
+
+	// signWithLabel and verifyWithLabel write the label and the content
+	// as vectors.
+	fits("signing content of the longest length", checkSignInput("FramedContentTBS", maxVarint))
+	tooLong("signing content one byte too long", checkSignInput("FramedContentTBS", maxVarint+1))
+
+	// The ciphertext of EncryptWithLabel is the plaintext and a tag.
+	fits("sealing the longest plaintext", checkEncryptInput("label", 0, maxVarint-hpkeTagSize))
+	tooLong("sealing a plaintext whose ciphertext is one byte too long", checkEncryptInput("label", 0, maxVarint-hpkeTagSize+1))
+	tooLong("sealing under a context too long", checkEncryptInput("label", maxVarint+1, 0))
+
+	// A list of extensions is one vector, whatever each extension holds.
+	one := func(n int) func(int) int { return func(int) int { return n } }
+	fits("one extension that fills the vector", extensionsFit(1, one(maxVarint-2-4)))
+	tooLong("one extension one byte too long", extensionsFit(1, one(maxVarint-2-4+1)))
+	tooLong("two extensions of half a vector", extensionsFit(2, one(maxVarint/2)))
+	fits("many small extensions", extensionsFit(1000, one(100)))
+}
+
+// An encoding that outgrows a vector panics with a value that
+// recoverOverflow turns into an error, and any other panic goes on.
+func TestOverflowPanicBecomesAnError(t *testing.T) {
+	call := func(f func()) (err error) {
+		defer recoverOverflow(&err)
+		f()
+		return nil
+	}
+	err := call(func() { encode(func(w *writer) { w.varint(maxVarint + 1) }) })
+	if !errors.Is(err, errVectorTooLong) {
+		t.Errorf("an overflowing vector: error %v", err)
+	}
+	if err := call(func() {}); err != nil {
+		t.Errorf("no panic: %v", err)
+	}
+	defer func() {
+		if r := recover(); r != "something else" {
+			t.Errorf("another panic became %v", r)
+		}
+	}()
+	_ = call(func() { panic("something else") })
+	t.Error("another panic was swallowed")
+}
+
+// ProposeRemove refuses authenticated data over MaxContentBytes, as the
+// other calls that send do.
+func TestProposeRemoveBoundsAuthenticatedData(t *testing.T) {
+	alice, bob := pair(t, Config{PublicHandshake: true})
+	if _, err := alice.group.ProposeRemove(bob.group.Leaf(), make([]byte, MaxContentBytes+1)); err == nil {
+		t.Error("ProposeRemove sent authenticated data over MaxContentBytes")
+	}
+	if len(alice.group.pending) != 0 {
+		t.Error("the refused proposal is pending")
+	}
+	if _, err := alice.group.ProposeRemove(bob.group.Leaf(), make([]byte, 16)); err != nil {
+		t.Errorf("ProposeRemove with authenticated data: %v", err)
+	}
+}

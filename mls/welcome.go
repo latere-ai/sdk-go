@@ -53,7 +53,8 @@ type GroupInfoOptions struct {
 
 // GroupInfo returns the signed group info of the current epoch as an
 // MLSMessage.
-func (g *Group) GroupInfo(opts GroupInfoOptions) ([]byte, error) {
+func (g *Group) GroupInfo(opts GroupInfoOptions) (_ []byte, err error) {
+	defer recoverOverflow(&err)
 	if g.status != statusActive {
 		return nil, ErrInactive
 	}

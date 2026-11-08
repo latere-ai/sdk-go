@@ -105,7 +105,7 @@ func (c *Client) ReadImage(ctx context.Context, address string, width ImageWidth
 	if err := checkImage("ReadImage", address, width); err != nil {
 		return nil, err
 	}
-	return c.openImage(ctx, "/v1/web/images", address, width)
+	return c.openImage(ctx, "/v1/web/images", address, width, false)
 }
 
 // ReadSharedImage opens a picture of the web that an answer of a shared
@@ -116,8 +116,9 @@ func (c *Client) ReadImage(ctx context.Context, address string, width ImageWidth
 // link is no way to fetch any other.
 //
 // A share anyone may read, the one kind of link the API makes, reads no
-// credential, so a Config built with latere.WithoutCredentials reads it.
-// A token that is no link's,
+// credential, so the request is sent without the Config's: a Config built
+// with latere.WithoutCredentials reads it, and so does one whose
+// credentials fail. A token that is no link's,
 // a link that was stopped or that the reader may not read, and an address
 // the shared part does not name all return an error matching
 // latere.ErrNotFound; an address the platform shows no picture for
@@ -129,7 +130,7 @@ func (c *Client) ReadSharedImage(ctx context.Context, token, address string, wid
 	if err := checkImage("ReadSharedImage", address, width); err != nil {
 		return nil, err
 	}
-	return c.openImage(ctx, "/v1/shares/"+url.PathEscape(token)+"/images", address, width)
+	return c.openImage(ctx, "/v1/shares/"+url.PathEscape(token)+"/images", address, width, true)
 }
 
 // checkImage refuses, before any request, an address or a width the
@@ -150,13 +151,15 @@ func checkImage(call, address string, width ImageWidth) error {
 	return nil
 }
 
-// openImage reads the picture at address through path.
-func (c *Client) openImage(ctx context.Context, path, address string, width ImageWidth) (*ImageReader, error) {
+// openImage reads the picture at address through path, with no credential
+// when anonymous says the route reads none.
+func (c *Client) openImage(ctx context.Context, path, address string, width ImageWidth, anonymous bool) (*ImageReader, error) {
 	resp, err := c.cfg.Open(ctx, &latere.Request{
-		Method: http.MethodGet,
-		Path:   path,
-		Query:  url.Values{"url": {address}, "width": {strconv.Itoa(int(width))}},
-		Header: http.Header{"Accept": {"image/*"}},
+		Method:    http.MethodGet,
+		Path:      path,
+		Query:     url.Values{"url": {address}, "width": {strconv.Itoa(int(width))}},
+		Header:    http.Header{"Accept": {"image/*"}},
+		Anonymous: anonymous,
 	})
 	var apiErr *latere.Error
 	switch {

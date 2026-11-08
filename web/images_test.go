@@ -181,3 +181,28 @@ func TestReadImageRefusesBeforeSending(t *testing.T) {
 		t.Errorf("sent %d requests", sent)
 	}
 }
+
+func TestReadSharedImageDoesNotNeedWorkingCredentials(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("Authorization = %q on a route that reads no credential", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png)
+	}))
+	defer srv.Close()
+	failing := latere.TokenSourceFunc(func(context.Context) (latere.Token, error) {
+		return latere.Token{}, errors.New("no token today")
+	})
+	cfg, err := latere.NewConfig(latere.WithBaseURL(srv.URL), latere.WithTokenSource(failing), latere.WithMaxRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := web.New(cfg).ReadSharedImage(context.Background(), "tok", address, web.ImageLarge)
+	if err != nil {
+		t.Fatalf("ReadSharedImage with a failing token source: %v", err)
+	}
+	if err := img.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

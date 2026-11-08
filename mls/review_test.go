@@ -1294,3 +1294,34 @@ func TestAnExternalSenderIndexPastTheListIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A commit or a Welcome that names more PSKs than the uint16 count and
+// index of PSKLabel hold is refused, where the counts would wrap and give
+// two PSKs the same index.
+func TestMoreThan65535PSKsAreRefused(t *testing.T) {
+	alice, _ := pair(t, Config{})
+	g := alice.group
+	committer := sender{typ: senderMember, index: g.priv.leaf}
+	psks := make(PSKs)
+	ids := make([]preSharedKeyID, 0, maxPSKs+1)
+	var props []resolvedProposal
+	for i := range maxPSKs + 1 {
+		id := binary.BigEndian.AppendUint32(nil, uint32(i))
+		psks[string(id)] = bytes.Repeat([]byte{1}, g.s.nh)
+		pid := preSharedKeyID{typ: pskExternal, id: id, nonce: make([]byte, g.s.nh)}
+		ids = append(ids, pid)
+		props = append(props, resolvedProposal{p: &proposal{typ: proposalPSK, psk: pid}, sender: committer})
+	}
+	g.cfg.PSKs = psks
+
+	if _, err := g.applyProposals(&g.cfg, props[:maxPSKs], committer); err != nil {
+		t.Errorf("a commit with %d PSKs: %v", maxPSKs, err)
+	}
+	_, err := g.applyProposals(&g.cfg, props, committer)
+	wantErrContaining(t, "a commit with one PSK too many", err, "PSKs")
+
+	// A Welcome's group secrets, and a commit received, derive the secret
+	// from the same list.
+	_, err = g.pskSecret(ids)
+	wantErrContaining(t, "the secret of one PSK too many", err, "PSKs")
+}

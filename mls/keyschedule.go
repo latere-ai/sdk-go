@@ -56,8 +56,13 @@ type pskInput struct {
 	psk []byte
 }
 
+// maxPSKs is the most PSKs a commit or a Welcome can name: PSKLabel
+// writes the index of each and their count as 16-bit numbers.
+const maxPSKs = 1<<16 - 1
+
 // pskSecret chains the PSKs into the key schedule, RFC 9420, Section
-// 8.4. With no PSKs it is the all-zero secret.
+// 8.4. With no PSKs it is the all-zero secret. It takes at most maxPSKs,
+// which the callers check.
 func (s *suite) pskSecret(psks []pskInput) []byte {
 	secret := s.zero()
 	for i, p := range psks {

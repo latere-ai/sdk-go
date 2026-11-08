@@ -161,6 +161,9 @@ func (p *publicState) applyProposals(cfg *Config, props []resolvedProposal, comm
 				return nil, commitErr("the same PSK twice")
 			}
 			pskIDs[id] = struct{}{}
+			if len(pskIDs) > maxPSKs {
+				return nil, commitErr("more than %d PSKs", maxPSKs)
+			}
 		case proposalGroupContextExtensions:
 			if gce != nil {
 				return nil, commitErr("two group context extensions proposals")
@@ -687,6 +690,9 @@ func (g *Group) nextEpoch(sp *stagedPublic, priv *privateTree, es epochSecrets, 
 // pskSecret looks up the PSKs a commit or a Welcome names and chains
 // them.
 func (g *Group) pskSecret(ids []preSharedKeyID) ([]byte, error) {
+	if len(ids) > maxPSKs {
+		return nil, fmt.Errorf("mls: %d PSKs, the most is %d", len(ids), maxPSKs)
+	}
 	var in []pskInput
 	for _, id := range ids {
 		switch id.typ {

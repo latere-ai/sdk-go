@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -249,7 +250,14 @@ func TransferTime(n int64) time.Duration {
 	if n <= 0 {
 		return 0
 	}
-	return time.Duration((n+chunk-1)/chunk) * pace
+	chunks := n / chunk
+	if n%chunk != 0 {
+		chunks++
+	}
+	if chunks > int64(math.MaxInt64/pace) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(chunks) * pace
 }
 
 // send performs r with retries and returns a 2xx response.
@@ -347,7 +355,8 @@ func (c *Config) attemptContext(ctx context.Context, r *Request) (context.Contex
 	if r.Content == nil || c.timeout <= 0 {
 		return ctx, func() {}
 	}
-	return context.WithTimeout(ctx, c.timeout+TransferTime(r.ContentLength))
+	bound := min(TransferTime(r.ContentLength), math.MaxInt64-c.timeout)
+	return context.WithTimeout(ctx, c.timeout+bound)
 }
 
 // where names r's target in an error: its path, or a signed URL without

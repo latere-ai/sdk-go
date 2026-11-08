@@ -4,6 +4,7 @@
 package latere
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -17,5 +18,17 @@ func TestAHugeRetryAfterIsALongWaitNeverANegativeOne(t *testing.T) {
 	}
 	if d := retryAfter("-99999999999999999999999", now); d != 0 {
 		t.Errorf("a huge negative Retry-After read as %v, want 0", d)
+	}
+}
+
+func TestTransferTimeDoesNotOverflow(t *testing.T) {
+	if d := TransferTime(math.MaxInt64); d <= 0 {
+		t.Fatalf("TransferTime(MaxInt64) = %v", d)
+	}
+	if got, want := TransferTime(16<<20+1), 4*time.Minute; got != want {
+		t.Fatalf("TransferTime(16 MiB + 1) = %v, want %v", got, want)
+	}
+	if got, want := TransferTime(16<<20), 2*time.Minute; got != want {
+		t.Fatalf("TransferTime(16 MiB) = %v, want %v", got, want)
 	}
 }

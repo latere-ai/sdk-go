@@ -804,14 +804,27 @@ func TestACommitPathKeyOfSmallOrderIsRefused(t *testing.T) {
 func bestOf(runs int, f func()) time.Duration {
 	best := time.Duration(1<<63 - 1)
 	for range runs {
+		// One run calls f until minTiming has passed and takes the mean,
+		// because Go's clock on Windows can advance in steps of up to
+		// 15.6ms and read 0 for a call of a few milliseconds.
+		calls := 0
 		start := time.Now()
-		f()
-		if d := time.Since(start); d < best {
-			best = d
+		var d time.Duration
+		for d < minTiming {
+			f()
+			calls++
+			d = time.Since(start)
+		}
+		if per := d / time.Duration(calls); per < best {
+			best = per
 		}
 	}
 	return best
 }
+
+// minTiming is how long one timing of bestOf lasts at least: many steps of
+// the coarsest clock a test machine has, so a step is a small error.
+const minTiming = 50 * time.Millisecond
 
 // wantLinear fails when an input eight times as large took twenty-four
 // times as long or more. Linear work takes about eight times as long and

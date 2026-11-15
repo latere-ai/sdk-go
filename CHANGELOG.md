@@ -26,6 +26,8 @@ minor version may break code, and every such change is marked **Breaking**.
 
 ### Changed
 
+- Built with Go 1.27.4, which fixes GO-2026-6859.
+
 - **Breaking: a path with a `.` or `..` segment is refused before it is
   sent.** `url.PathEscape` leaves dots alone, so an id of `.` or `..`
   could reach another route of the API. Every call that puts an id, slug,

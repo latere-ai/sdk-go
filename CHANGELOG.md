@@ -26,7 +26,8 @@ minor version may break code, and every such change is marked **Breaking**.
 
 ### Changed
 
-- Built with Go 1.27.4, which fixes GO-2026-6859.
+- Built with Go 1.27.5, which fixes GO-2026-7037, GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051, and GO-2026-7052.
 
 - **Breaking: a path with a `.` or `..` segment is refused before it is
   sent.** `url.PathEscape` leaves dots alone, so an id of `.` or `..`

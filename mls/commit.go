@@ -874,7 +874,7 @@ func (g *Group) Commit(opts CommitOptions) (_ *StagedCommit, err error) {
 		confirmedTranscriptHash: g.ctx.confirmedTranscriptHash,
 		extensions:              app.extensions,
 	}
-	path, ps, _, err := tree.createUpdatePath(g.s, g.priv.leaf, tmpl, g.signer, g.ctx.groupID, app.adds, func(th []byte) []byte {
+	path, ps, err := tree.createUpdatePath(g.s, g.priv.leaf, tmpl, g.signer, g.ctx.groupID, app.adds, func(th []byte) []byte {
 		provisional.treeHash = th
 		return provisional.bytes()
 	})

@@ -22,12 +22,6 @@ func (a *authenticatedContent) marshal(w *writer) {
 	a.auth.marshal(w, a.content.contentType)
 }
 
-func (a *authenticatedContent) unmarshal(r *reader) {
-	a.wireFormat = WireFormat(r.u16())
-	a.content.unmarshal(r)
-	a.auth.unmarshal(r, a.content.contentType)
-}
-
 // proposalRef is the reference a commit names a proposal by.
 func (s *suite) proposalRef(a *authenticatedContent) []byte {
 	return s.refHash(labelPrefix+"Proposal Reference", encode(a.marshal))

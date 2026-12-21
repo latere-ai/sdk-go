@@ -367,7 +367,11 @@ func TestVectorsTranscriptHashes(t *testing.T) {
 	for _, v := range vs {
 		s := mustSuite(t, v.CipherSuite)
 		var a authenticatedContent
-		if err := decode(v.AuthenticatedContent, a.unmarshal); err != nil {
+		if err := decode(v.AuthenticatedContent, func(r *reader) {
+			a.wireFormat = WireFormat(r.u16())
+			a.content.unmarshal(r)
+			a.auth.unmarshal(r, a.content.contentType)
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if a.content.contentType != contentCommit {
@@ -630,7 +634,7 @@ func TestVectorsTreeOperations(t *testing.T) {
 		}
 		switch p.typ {
 		case proposalAdd:
-			tree.addLeaf(&p.add.leaf)
+			tree.addLeafFrom(0, &p.add.leaf)
 		case proposalRemove:
 			tree.removeLeaf(p.remove)
 		case proposalUpdate:
@@ -736,7 +740,7 @@ func TestVectorsTreeKEM(t *testing.T) {
 			fresh := tree.clone()
 			own := tree.leaf(up.Sender)
 			tmpl := leafTemplate{signatureKey: own.signatureKey, credential: own.credential, capabilities: own.capabilities, extensions: own.extensions}
-			newPath, ps, gc2, err := fresh.createUpdatePath(s, up.Sender, tmpl, signers[up.Sender], v.GroupID, nil, context)
+			newPath, ps, err := fresh.createUpdatePath(s, up.Sender, tmpl, signers[up.Sender], v.GroupID, nil, context)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -750,7 +754,7 @@ func TestVectorsTreeKEM(t *testing.T) {
 				if j == up.Sender || tree.leaf(j) == nil {
 					continue
 				}
-				_, cs, err := check.openUpdatePath(s, up.Sender, newPath, fdp2, pt, nil, gc2)
+				_, cs, err := check.openUpdatePath(s, up.Sender, newPath, fdp2, pt, nil, context(fresh.treeHash(s)))
 				if err != nil {
 					t.Fatalf("vector %d path %d leaf %d: own path: %v", n, u, j, err)
 				}

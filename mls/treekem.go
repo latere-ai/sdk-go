@@ -87,20 +87,19 @@ type leafTemplate struct {
 }
 
 // createUpdatePath resets a committer's path in t, which already has the
-// committed proposals applied, and returns the update path, the secrets
-// it derived and the provisional group context it encrypted to. context
-// returns the provisional group context for the tree hash of the new
-// tree. Leaves in exclude, the members the commit adds, get no
-// ciphertexts.
+// committed proposals applied, and returns the update path and the secrets
+// it derived. It encrypts them to the provisional group context, which
+// context returns for the tree hash of the new tree. Leaves in exclude, the
+// members the commit adds, get no ciphertexts.
 func (t *ratchetTree) createUpdatePath(s *suite, leaf uint32, tmpl leafTemplate, signer *SignatureKey, groupID []byte,
-	exclude []uint32, context func(treeHash []byte) []byte) (*updatePath, *pathSecrets, []byte, error) {
+	exclude []uint32, context func(treeHash []byte) []byte) (*updatePath, *pathSecrets, error) {
 	x := leafNodeIndex(leaf)
 	t.blankPath(leaf)
 	fdp := t.filteredDirectPath(leaf)
 
 	leafPriv, leafPub, err := s.generateKeyPair()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	ps := &pathSecrets{
 		leafKey: hpkeKey{priv: leafPriv, pub: leafPub},
@@ -110,12 +109,12 @@ func (t *ratchetTree) createUpdatePath(s *suite, leaf uint32, tmpl leafTemplate,
 	}
 	secret := make([]byte, s.nh)
 	if _, err := rand.Read(secret); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	for _, p := range fdp {
 		k, err := s.nodeKey(secret)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		ps.secrets[p] = secret
 		ps.keys[p] = k
@@ -134,7 +133,7 @@ func (t *ratchetTree) createUpdatePath(s *suite, leaf uint32, tmpl leafTemplate,
 		extensions:    tmpl.extensions,
 	}
 	if err := l.sign(s, signer, groupID, leaf); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	t.nodes[x] = node{leaf: l}
 
@@ -145,13 +144,13 @@ func (t *ratchetTree) createUpdatePath(s *suite, leaf uint32, tmpl leafTemplate,
 		for _, r := range t.resolution(copathChild(p, x), exclude) {
 			kem, ct, err := s.encryptWithLabel(t.nodes[r].encryptionKey(), "UpdatePathNode", gc, ps.secrets[p])
 			if err != nil {
-				return nil, nil, nil, err
+				return nil, nil, err
 			}
 			un.encryptedPathSecret = append(un.encryptedPathSecret, hpkeCiphertext{kemOutput: kem, ciphertext: ct})
 		}
 		path.nodes = append(path.nodes, un)
 	}
-	return path, ps, gc, nil
+	return path, ps, nil
 }
 
 // mergeUpdatePath applies a committer's update path to t, which already

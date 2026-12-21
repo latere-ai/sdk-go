@@ -428,7 +428,6 @@ func (t *ratchetTree) blankPath(leaf uint32) {
 	}
 }
 
-// extend doubles the tree with a blank right half and a blank root.
 // MaxLeaves bounds a group's leaves, so a tree a delivery service hands
 // out, which is parsed and hashed before anything signed vouches for it,
 // costs a bounded amount of memory and time.
@@ -438,19 +437,17 @@ const MaxLeaves = 1 << 16
 // MaxLeaves.
 var errTooLarge = fmt.Errorf("mls: a group has at most %d leaves", MaxLeaves)
 
+// extend doubles the tree with a blank right half and a blank root.
 func (t *ratchetTree) extend() {
 	w := len(t.nodes)
 	t.nodes = append(t.nodes, make([]node, w+1)...)
 }
 
-// addLeaf places a new member's leaf in the leftmost blank leaf,
+// addLeafFrom places a new member's leaf in the leftmost blank leaf,
 // extending the tree when every leaf is taken, and adds it to the
-// unmerged leaves of the parents above it. It returns the leaf index.
-func (t *ratchetTree) addLeaf(l *leafNode) uint32 { return t.addLeafFrom(0, l) }
-
-// addLeafFrom is addLeaf for a caller that knows no leaf before from is
-// blank, such as one adding several members in a row, which then does not
-// scan the same full leaves for each.
+// unmerged leaves of the parents above it. It returns the leaf index. No
+// leaf before from is blank, so a caller that adds several members in a
+// row does not scan the same full leaves for each.
 func (t *ratchetTree) addLeafFrom(from uint32, l *leafNode) uint32 {
 	i := from
 	for ; i < t.numLeaves(); i++ {

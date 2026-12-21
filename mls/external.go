@@ -99,7 +99,7 @@ func JoinExternal(groupInfoMessage []byte, signer *SignatureKey, cred Credential
 		confirmedTranscriptHash: gi.context.confirmedTranscriptHash,
 		extensions:              app.extensions,
 	}
-	path, ps, _, err := app.tree.createUpdatePath(s, leaf, tmpl, signer, gi.context.groupID, nil, func(th []byte) []byte {
+	path, ps, err := app.tree.createUpdatePath(s, leaf, tmpl, signer, gi.context.groupID, nil, func(th []byte) []byte {
 		provisional.treeHash = th
 		return provisional.bytes()
 	})

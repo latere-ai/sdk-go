@@ -129,6 +129,11 @@ minor version may break code, and every such change is marked **Breaking**.
 - **A token expires by the wall clock**, so one held across a laptop's sleep
   is replaced before it is sent, where it was used for as long again as the
   sleep had lasted.
+- **A device that was away follows a conversation past an added device whose
+  key package has expired since.** `mls.Group.Process` refused the commit,
+  and with it every later epoch. `Group.Commit` and `PublicGroup.Process`
+  check that a key package is valid now; `Group.Process` checks how long it
+  is valid, against `MaxLifetime`, and not the clock.
 - **`latere.Items` ends with an error when the server repeats a cursor it
   already gave**, where a cycle of cursors listed forever.
 - **`WithBaseURL`, `LATERE_BASE_URL` and `WithIssuer` refuse an address

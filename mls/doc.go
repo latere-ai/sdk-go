@@ -64,6 +64,14 @@
 // same way before sending it. A credential's identity is opaque bytes
 // here; binding it to a person is the application's.
 //
+// A key package is valid for a time, which RFC 9420 asks for when it is
+// used to add a client. Commit refuses one outside its lifetime, and so
+// does the PublicGroup of a delivery service. A member's Process does not
+// ask, so a device that was away can read a commit whose key package has
+// expired since. A member therefore relies on the service for that check,
+// and a group whose handshakes are private, which no service can follow,
+// on the member that commits.
+//
 // Not implemented: sending Update proposals (a commit renews the
 // committer's keys instead), reinitializing or branching a group (a
 // committed ReInit closes it), external commits that replace a member's

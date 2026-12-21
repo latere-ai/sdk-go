@@ -276,15 +276,31 @@ func (p *publicState) applyProposals(cfg *Config, props []resolvedProposal, comm
 }
 
 // checkKeyPackage checks a key package for an add, RFC 9420, Section
-// 10.1, and its lifetime against the clock.
+// 10.1, and the length of its lifetime. Whether it is valid now is
+// checkAddLifetime's: who makes a commit and the delivery service that
+// takes it ask that, and a member that reads it does not. The member may
+// have been away, and refusing late what the group has done would keep it
+// out of every later epoch.
 func (p *publicState) checkKeyPackage(cfg *Config, kp *keyPackage, exts []Extension) error {
 	if err := kp.verify(p.s); err != nil {
 		return err
 	}
-	if err := checkAddLifetime(cfg, kp.leaf.lifetime); err != nil {
+	if err := checkLifetimeSpan(cfg, kp.leaf.lifetime); err != nil {
 		return err
 	}
 	return p.checkLeafInGroup(cfg, &kp.leaf, 0, exts)
+}
+
+// checkLifetimeSpan checks that an added key package's lifetime ends after
+// it begins, within Config.MaxLifetime.
+func checkLifetimeSpan(cfg *Config, lt Lifetime) error {
+	if lt.NotAfter < lt.NotBefore {
+		return commitErr("an add's key package has a lifetime that ends before it begins")
+	}
+	if cfg.MaxLifetime > 0 && lt.NotAfter-lt.NotBefore > uint64(cfg.MaxLifetime/time.Second) {
+		return commitErr("an add's key package has a lifetime longer than allowed")
+	}
+	return nil
 }
 
 // checkAddLifetime checks an added key package's lifetime against the
@@ -294,10 +310,7 @@ func checkAddLifetime(cfg *Config, lt Lifetime) error {
 	if now < lt.NotBefore || now > lt.NotAfter {
 		return commitErr("an add's key package is outside its lifetime")
 	}
-	if cfg.MaxLifetime > 0 && lt.NotAfter-lt.NotBefore > uint64(cfg.MaxLifetime/time.Second) {
-		return commitErr("an add's key package has a lifetime longer than allowed")
-	}
-	return nil
+	return checkLifetimeSpan(cfg, lt)
 }
 
 // checkCredential asks the application whether a leaf's credential is
@@ -818,6 +831,9 @@ func (g *Group) Commit(opts CommitOptions) (_ *StagedCommit, err error) {
 			return nil, errors.New("mls: nil key package")
 		}
 		k := kp.kp
+		if err := checkAddLifetime(&g.cfg, k.leaf.lifetime); err != nil {
+			return nil, err
+		}
 		inline(&proposal{typ: proposalAdd, add: &k})
 	}
 	if opts.IncludePending {
@@ -946,8 +962,7 @@ func (g *Group) Commit(opts CommitOptions) (_ *StagedCommit, err error) {
 
 // stillValid reports whether a pending proposal passes the checks of an
 // add or an update that depend on the time of the commit: the key
-// package's lifetime and the application's credential checks, which the
-// proposal passed when it arrived. The rest of a proposal's checks do not
+// package's lifetime and the application's credential checks. The rest of a proposal's checks do not
 // change within an epoch and run when the commit applies it.
 func (g *Group) stillValid(rp resolvedProposal) bool {
 	switch rp.p.typ {

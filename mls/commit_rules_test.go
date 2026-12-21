@@ -104,21 +104,107 @@ func TestAddedKeyPackageLifetime(t *testing.T) {
 	ps := &g.publicState
 	stranger := newClient(t, testSuite, "stranger")
 	now := time.Now()
-	for name, lt := range map[string]Lifetime{
-		"expired":  {NotBefore: uint64(now.Add(-48 * time.Hour).Unix()), NotAfter: uint64(now.Add(-24 * time.Hour).Unix())},
-		"not yet":  {NotBefore: uint64(now.Add(24 * time.Hour).Unix()), NotAfter: uint64(now.Add(48 * time.Hour).Unix())},
-		"too long": {NotBefore: uint64(now.Add(-time.Hour).Unix()), NotAfter: uint64(now.Add(1000 * time.Hour).Unix())},
+	at := func(from, to time.Duration) Lifetime {
+		return Lifetime{NotBefore: uint64(now.Add(from).Unix()), NotAfter: uint64(now.Add(to).Unix())}
+	}
+	// Every reader checks how long a key package is valid, and only the one
+	// who adds it and the service check that it is valid now.
+	for name, c := range map[string]struct {
+		lifetime Lifetime
+		refused  string // the reason a reader refuses it for
+	}{
+		"expired":   {at(-48*time.Hour, -24*time.Hour), ""},
+		"not yet":   {at(24*time.Hour, 48*time.Hour), ""},
+		"too long":  {at(-time.Hour, 1000*time.Hour), "longer than allowed"},
+		"backwards": {at(time.Hour, -time.Hour), "ends before it begins"},
 	} {
-		kp, _, err := NewKeyPackage(stranger.signer, stranger.cred, KeyPackageOptions{Lifetime: lt})
+		kp, _, err := NewKeyPackage(stranger.signer, stranger.cred, KeyPackageOptions{Lifetime: c.lifetime})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cfg := g.cfg
 		cfg.MaxLifetime = 24 * time.Hour
 		inner := kp.kp
-		if err := ps.checkKeyPackage(&cfg, &inner, nil); err == nil {
+		if err := checkAddLifetime(&cfg, inner.leaf.lifetime); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+		err = ps.checkKeyPackage(&cfg, &inner, nil)
+		if c.refused == "" && err != nil || c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)) {
+			t.Errorf("%s: a reader's check = %v, want %q", name, err, c.refused)
+		}
+	}
+}
+
+// A member that was away reads a proposal and a commit that add key
+// packages which have expired since, and follows the group into the new
+// epoch. A delivery service, which reads each as it arrives, refuses them.
+func TestAnAddIsReadAfterItsKeyPackageExpired(t *testing.T) {
+	alice, bob, carol := trio(t, Config{PublicHandshake: true})
+	gi, err := alice.group.GroupInfo(GroupInfoOptions{RatchetTree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	later := func() time.Time { return now.Add(48 * time.Hour) }
+	keyPackage := func(name string) *KeyPackage {
+		c := newClient(t, testSuite, name)
+		kp, _, err := NewKeyPackage(c.signer, c.cred, KeyPackageOptions{
+			Lifetime: Lifetime{NotBefore: uint64(now.Add(-time.Hour).Unix()), NotAfter: uint64(now.Add(24 * time.Hour).Unix())},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kp
+	}
+	dave := keyPackage("dave").kp
+	b := bob.group
+	prop, err := b.protect(&authenticatedContent{wireFormat: WireFormatPublicMessage, content: framedContent{
+		groupID: b.ctx.groupID, epoch: b.ctx.epoch, sender: sender{typ: senderMember, index: b.priv.leaf},
+		contentType: contentProposal, proposal: &proposal{typ: proposalAdd, add: &dave},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliver(t, prop, alice)
+	sc, err := alice.group.Commit(CommitOptions{Add: []*KeyPackage{keyPackage("erin")}, IncludePending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	carol.group.cfg.Now = later
+	if _, err := carol.group.Process(prop); err != nil {
+		t.Fatalf("a member reads the proposal late: %v", err)
+	}
+	m, err := carol.group.Process(sc.Message())
+	if err != nil {
+		t.Fatalf("a member reads the commit late: %v", err)
+	}
+	if n := len(m.Commit.Changes().Added); n != 2 {
+		t.Errorf("the commit adds %d members, want 2", n)
+	}
+	if err := carol.group.Merge(m.Commit); err != nil {
+		t.Fatal(err)
+	}
+
+	ds, err := NewPublicGroup(gi, JoinOptions{}, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.cfg.Now = later
+	if _, err := ds.Process(prop); err == nil {
+		t.Error("the service took a proposal that adds an expired key package")
+	}
+	ds.cfg.Now = nil
+	if _, err := ds.Process(prop); err != nil {
+		t.Fatalf("the service takes the proposal in time: %v", err)
+	}
+	ds.cfg.Now = later
+	if _, err := ds.Process(sc.Message()); err == nil {
+		t.Error("the service took a commit that adds an expired key package")
+	}
+	ds.cfg.Now = nil
+	if _, err := ds.Process(sc.Message()); err != nil {
+		t.Errorf("the service takes the commit in time: %v", err)
 	}
 }
 

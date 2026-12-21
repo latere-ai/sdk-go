@@ -872,6 +872,15 @@ and whether a leaf that replaces another is the same member
 commit's `Changes` names who proposed each change, so the application's
 rules can tell a person leaving from a person removed.
 
+A key package's lifetime is checked against the clock by whoever makes a
+commit and by the `PublicGroup` of the service that takes it, and not by a
+member that processes it. RFC 9420 recommends the check to a reader and
+does not require it. A reader may have been away for longer than the key
+package lasted, and one that refused the commit then would be out of the
+group for good, since every later epoch follows from it. The cost is that
+a member trusts the service for this one check, and trusts the committer
+in a group whose handshakes are private.
+
 ## Conversations
 
 `messaging` is what every device of a conversation between people agrees

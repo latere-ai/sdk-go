@@ -152,8 +152,8 @@ func TestProposalsFromOutside(t *testing.T) {
 		t.Fatal("a proposal pending twice")
 	}
 
-	// An add whose key package has expired is refused on arrival, so it
-	// never blocks Encrypt or a commit.
+	// An add whose key package has expired may have been sent in time, so it
+	// becomes pending, and a commit made now leaves it out.
 	g.DiscardProposal(asked[0].Ref)
 	past := time.Now().Add(-48 * time.Hour)
 	stale, _, err := NewKeyPackage(mallory.signer, mallory.cred, KeyPackageOptions{
@@ -164,8 +164,15 @@ func TestProposalsFromOutside(t *testing.T) {
 	}
 	skp := stale.kp
 	if _, err := g.Process(proposalFrom(t, mallory.signer, sender{typ: senderNewMemberProposal}, g.GroupID(), g.Epoch(),
-		&proposal{typ: proposalAdd, add: &skp})); err == nil {
-		t.Fatal("an expired add became pending")
+		&proposal{typ: proposalAdd, add: &skp})); err != nil {
+		t.Fatalf("an expired add: %v", err)
+	}
+	sc, err := g.Commit(CommitOptions{IncludePending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(sc.Changes().Added); n != 0 {
+		t.Fatalf("the commit adds %d members, want none", n)
 	}
 }
 

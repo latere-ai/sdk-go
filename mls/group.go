@@ -48,7 +48,9 @@ type Config struct {
 	CheckSuccessor func(old, new Credential) error
 	// PSKs supplies the external PSKs commits and Welcomes may name.
 	PSKs PSKStore
-	// Now is the clock for key package lifetimes; nil uses time.Now.
+	// Now is the clock for key package lifetimes, which Commit checks for
+	// the clients it adds and PublicGroup.Process for every add; nil uses
+	// time.Now.
 	Now func() time.Time
 	// MaxLifetime rejects a key package whose lifetime spans more than
 	// this. Zero sets no bound.
@@ -640,7 +642,9 @@ func (g *Group) ProposeRemove(leaf uint32, authenticatedData []byte) ([]byte, er
 
 // Process authenticates a message of the group and returns what it
 // carries. A proposal becomes pending; a commit is staged, and the group
-// changes only when the caller merges it.
+// changes only when the caller merges it. An add is accepted however long
+// ago its key package expired, since the message may be read long after it
+// was sent.
 func (g *Group) Process(message []byte) (*Message, error) {
 	if g.status != statusActive {
 		return nil, ErrInactive

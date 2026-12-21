@@ -118,7 +118,9 @@ func (p *PublicGroup) RatchetTree() []byte { return p.tree.bytes() }
 
 // Process checks a public proposal or commit of the group. A proposal
 // becomes pending; a commit is staged, and the view changes only when
-// the caller merges it.
+// the caller merges it. An add whose key package is not valid by the
+// Config's clock is refused, which a member's Process does not do, so
+// process each message as it arrives.
 func (p *PublicGroup) Process(message []byte) (*Message, error) {
 	m, err := parseMessage(message)
 	if err != nil {
@@ -138,6 +140,11 @@ func (p *PublicGroup) Process(message []byte) (*Message, error) {
 	}
 	switch a.content.contentType {
 	case contentProposal:
+		if pr := a.content.proposal; pr.typ == proposalAdd {
+			if err := checkAddLifetime(&p.cfg, pr.add.leaf.lifetime); err != nil {
+				return nil, err
+			}
+		}
 		pp, err := p.checkProposalMessage(&p.cfg, p.pending, a)
 		if err != nil {
 			return nil, err
@@ -149,6 +156,11 @@ func (p *PublicGroup) Process(message []byte) (*Message, error) {
 		sp, err := p.stagePublic(&p.cfg, p.pending, a)
 		if err != nil {
 			return nil, err
+		}
+		for _, kp := range sp.app.addKeyPackages {
+			if err := checkAddLifetime(&p.cfg, kp.leaf.lifetime); err != nil {
+				return nil, err
+			}
 		}
 		out.Kind = MessageCommit
 		out.Commit = &StagedCommit{

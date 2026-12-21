@@ -120,6 +120,62 @@ func TestReuseTokenResetPassesOn(t *testing.T) {
 	}
 }
 
+// TestRefusedTokensAreRenewedOnce answers eight calls 401 together. The
+// first one renews the token and resets the source below it, and the ones
+// that come after find a newer token or the exchange on its way.
+func TestRefusedTokensAreRenewedOnce(t *testing.T) {
+	var minted, refusals atomic.Int32
+	together := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /actor-tokens", func(w http.ResponseWriter, _ *http.Request) {
+		n := minted.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		fmt.Fprintf(w, `{"actor_token":"actor_%d","expires_in":300}`, n)
+	})
+	mux.HandleFunc("GET /v1/thing", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer actor_1" {
+			if refusals.Add(1) == 8 {
+				close(together)
+			}
+			<-together
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	session := &resetSource{}
+	c, err := NewConfig(WithBaseURL(srv.URL), WithTokenSource(newActorTokens(t, session, WithIssuer(srv.URL))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := c.Do(t.Context(), &Request{Method: http.MethodGet, Path: "/v1/thing"}, nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if minted.Load() != 2 || session.resets.Load() != 1 {
+		t.Errorf("eight calls refused together minted %d tokens and reset the session %d times, want 2 and 1", minted.Load(), session.resets.Load())
+	}
+}
+
+// TestReuseTokenExpiresByTheWallClock holds the expiry without its monotonic
+// reading, which stands still while a laptop sleeps.
+func TestReuseTokenExpiresByTheWallClock(t *testing.T) {
+	r := ReuseToken(TokenSourceFunc(func(context.Context) (Token, error) {
+		return Token{Value: "tok", Expiry: time.Now().Add(time.Hour)}, nil
+	}), time.Minute)
+	tok, err := r.Token(t.Context())
+	if err != nil || tok.Expiry != tok.Expiry.Round(0) {
+		t.Errorf("Token = %v, %v; want an expiry with no monotonic reading", tok.Expiry, err)
+	}
+}
+
 func TestReuseTokenLeavesAHungSourceBehind(t *testing.T) {
 	var calls atomic.Int32
 	block := make(chan struct{})
@@ -381,24 +437,42 @@ func TestResetDropsAnExchangeAlreadyInFlight(t *testing.T) {
 		return Token{Value: "fresh", Expiry: time.Now().Add(time.Hour)}, nil
 	})
 	r := ReuseToken(src, time.Second)
-	first := make(chan Token, 1)
-	go func() {
-		tk, err := r.Token(context.Background())
-		if err != nil {
-			t.Error(err)
-		}
-		first <- tk
-	}()
+	ask := func() <-chan Token {
+		got := make(chan Token, 1)
+		go func() {
+			tk, err := r.Token(context.Background())
+			if err != nil {
+				t.Error(err)
+			}
+			got <- tk
+		}()
+		return got
+	}
+	first := ask()
 	for n.Load() == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	r.Reset()
-	during, err := r.Token(context.Background())
-	if err != nil || during.Value != "fresh" {
-		t.Fatalf("a Token call after Reset = %q, %v; want a new exchange", during.Value, err)
+	// However often it is reset meanwhile, one exchange follows the running
+	// one, and none starts beside it.
+	var later []<-chan Token
+	for range 3 {
+		r.Reset()
+		later = append(later, ask())
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n.Load() != 1 {
+		t.Errorf("%d exchanges ran at once, want 1", n.Load())
 	}
 	close(release)
 	<-first
+	for _, got := range later {
+		if tk := <-got; tk.Value != "fresh" {
+			t.Errorf("a Token call after Reset = %q, want a new exchange", tk.Value)
+		}
+	}
+	if n.Load() != 2 {
+		t.Errorf("the source was asked %d times, want 2", n.Load())
+	}
 	tk, err := r.Token(context.Background())
 	if err != nil || tk.Value != "fresh" {
 		t.Fatalf("after the old exchange finished, Token = %q, %v; want the fresh token kept", tk.Value, err)

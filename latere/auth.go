@@ -55,9 +55,31 @@ func (f TokenSourceFunc) Token(ctx context.Context) (Token, error) { return f(ct
 // A Resetter is a TokenSource that can drop the token it holds. When the
 // API answers 401, the SDK calls Reset and sends the request once more with
 // a fresh token, since a held token may have been revoked or may have
-// expired early by the server's clock.
+// expired early by the server's clock. Every refused request calls it, so
+// requests refused together reset a source several times. KeyTokens,
+// ActorTokens and ReuseTokenSource keep a token newer than the refused one.
 type Resetter interface {
 	Reset()
+}
+
+// A refuser is a token source of this package that is told which token the
+// API refused, in place of a Reset.
+type refuser interface {
+	refuse(value string)
+}
+
+// renew makes the source of c's tokens replace value, which the API
+// refused, and reports whether it can.
+func (c *Config) renew(value string) bool {
+	switch s := c.tokens.(type) {
+	case refuser:
+		s.refuse(value)
+	case Resetter:
+		s.Reset()
+	default:
+		return false
+	}
+	return true
 }
 
 // StaticToken returns a TokenSource that always returns token, a bearer
@@ -201,6 +223,8 @@ func (k *KeyTokens) Token(ctx context.Context) (Token, error) { return k.reuse.T
 // Reset drops the held token, so the next call exchanges the key again.
 func (k *KeyTokens) Reset() { k.reuse.Reset() }
 
+func (k *KeyTokens) refuse(value string) { k.reuse.refuse(value) }
+
 // platformKey returns the key itself, for a request with Request.SendKey.
 func (k *KeyTokens) platformKey() string { return k.key }
 
@@ -247,17 +271,21 @@ type ReuseTokenSource struct {
 
 	mu       sync.Mutex
 	token    Token
-	inflight *tokenCall
+	inflight *tokenCall // the running request to the source, or the one waiting for it
 	// gen counts the Resets; an exchange that began before one is not kept.
 	gen uint64
+	// refused is whether the API refused the token held last, so the source
+	// is reset before it is asked again.
+	refused bool
 }
 
 // tokenCall is one request to the source that concurrent callers share.
 type tokenCall struct {
-	done  chan struct{}
-	gen   uint64
-	token Token
-	err   error
+	done    chan struct{}
+	started bool   // whether the source is being asked
+	gen     uint64 // the Resets before it started
+	token   Token
+	err     error
 }
 
 // TokenTimeout bounds one request of a ReuseTokenSource to its source.
@@ -285,15 +313,21 @@ func (r *ReuseTokenSource) Token(ctx context.Context) (Token, error) {
 		return t, nil
 	}
 	call := r.inflight
-	if call == nil || call.gen != r.gen {
+	if call == nil || (call.started && call.gen != r.gen) {
 		// No exchange is running, or the one that is began before a Reset
-		// and answers for a token the caller meant to drop.
-		call = &tokenCall{done: make(chan struct{}), gen: r.gen}
+		// and answers for a token the caller meant to drop. The new one
+		// waits for that one: a source may spend a credential that works
+		// once, such as a refresh token.
+		running := call
+		call = &tokenCall{done: make(chan struct{})}
 		r.inflight = call
+		// The token being replaced is not held any longer, so a late 401
+		// for it drops nothing.
+		r.token = Token{}
 		// The source is asked with a context detached from this caller's
 		// cancellation and deadline, since other callers share the answer;
 		// fetch bounds it instead.
-		go r.fetch(context.WithoutCancel(ctx), call)
+		go r.fetch(context.WithoutCancel(ctx), call, running)
 	}
 	r.mu.Unlock()
 	select {
@@ -304,10 +338,22 @@ func (r *ReuseTokenSource) Token(ctx context.Context) (Token, error) {
 	}
 }
 
-// fetch asks the source for a token and hands it to every caller waiting on
-// call. A source that ignores its context's deadline is left behind once
-// the deadline passes, so it cannot hold every later caller.
-func (r *ReuseTokenSource) fetch(ctx context.Context, call *tokenCall) {
+// fetch asks the source for a token, once running has ended if there is
+// one, and hands it to every caller waiting on call. A source that ignores
+// its context's deadline is left behind once the deadline passes, so it
+// cannot hold every later caller.
+func (r *ReuseTokenSource) fetch(ctx context.Context, call, running *tokenCall) {
+	if running != nil {
+		<-running.done
+	}
+	r.mu.Lock()
+	call.started, call.gen = true, r.gen
+	refused := r.refused
+	r.refused = false
+	r.mu.Unlock()
+	if refused {
+		r.resetSource()
+	}
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	type answer struct {
@@ -325,6 +371,9 @@ func (r *ReuseTokenSource) fetch(ctx context.Context, call *tokenCall) {
 	case <-ctx.Done():
 		a.err = fmt.Errorf("latere: the token source did not answer within %v: %w", r.timeout, ctx.Err())
 	}
+	// Without its monotonic reading the expiry is compared by the wall
+	// clock; the monotonic one stands still while a laptop sleeps.
+	a.token.Expiry = a.token.Expiry.Round(0)
 	r.mu.Lock()
 	if a.err == nil && call.gen == r.gen {
 		r.token = a.token
@@ -343,6 +392,23 @@ func (r *ReuseTokenSource) Reset() {
 	r.token = Token{}
 	r.gen++
 	r.mu.Unlock()
+	r.resetSource()
+}
+
+// refuse drops the held token when it is value, the one the API refused, so
+// the next exchange resets the source and asks it. When it is not, a newer
+// token is held or on its way, and that one is kept.
+func (r *ReuseTokenSource) refuse(value string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.token.Value == value {
+		r.token = Token{}
+		r.refused = true
+	}
+}
+
+// resetSource resets the source, if it can drop its token.
+func (r *ReuseTokenSource) resetSource() {
 	if rs, ok := r.source.(Resetter); ok {
 		rs.Reset()
 	}
@@ -378,8 +444,20 @@ func NewActorTokens(session TokenSource, opts ...TokenOption) (*ActorTokens, err
 		return nil, err
 	}
 	a := &ActorTokens{session: session, issuer: o.issuer, audience: o.audience}
-	a.reuse = ReuseToken(TokenSourceFunc(a.mint), actorEarly)
+	a.reuse = ReuseToken(actorMint{a}, actorEarly)
 	return a, nil
+}
+
+// actorMint is the source an ActorTokens reuses the tokens of: it mints one
+// from the session's, and its Reset is the session's.
+type actorMint struct{ a *ActorTokens }
+
+func (m actorMint) Token(ctx context.Context) (Token, error) { return m.a.mint(ctx) }
+
+func (m actorMint) Reset() {
+	if rs, ok := m.a.session.(Resetter); ok {
+		rs.Reset()
+	}
 }
 
 // actorLifetime is the lifetime asked of the issuer. The issuer may grant
@@ -397,12 +475,9 @@ const actorEarly = 30 * time.Second
 func (a *ActorTokens) Token(ctx context.Context) (Token, error) { return a.reuse.Token(ctx) }
 
 // Reset drops the held token, and the session's if it can drop it too.
-func (a *ActorTokens) Reset() {
-	a.reuse.Reset()
-	if rs, ok := a.session.(Resetter); ok {
-		rs.Reset()
-	}
-}
+func (a *ActorTokens) Reset() { a.reuse.Reset() }
+
+func (a *ActorTokens) refuse(value string) { a.reuse.refuse(value) }
 
 func (a *ActorTokens) bind(t *transport) { a.tr.bind(t) }
 

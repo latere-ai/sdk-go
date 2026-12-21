@@ -120,6 +120,15 @@ minor version may break code, and every such change is marked **Breaking**.
 - **`latere.KeyTokens` and `ActorTokens` drop an exchange in flight when
   `Reset` is called**, so the retry after a 401 gets a new token, not the
   one the reset meant to drop.
+- **Calls that get a 401 together renew their token once.** Each reset the
+  source on its own, which minted a token per call and could present one
+  refresh token twice, which ends the person's sign-in. `latere.KeyTokens`,
+  `ActorTokens` and `ReuseTokenSource` now keep a token newer than the one
+  that was refused and ask their source for one token at a time, and
+  `signin.Config.TokenSource` refreshes one at a time.
+- **A token expires by the wall clock**, so one held across a laptop's sleep
+  is replaced before it is sent, where it was used for as long again as the
+  sleep had lasted.
 - **`latere.Items` ends with an error when the server repeats a cursor it
   already gave**, where a cycle of cursors listed forever.
 - **`WithBaseURL`, `LATERE_BASE_URL` and `WithIssuer` refuse an address

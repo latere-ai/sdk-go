@@ -113,7 +113,10 @@ every later request.
 A source that also implements `Resetter` lets the core recover from a 401:
 it drops its token, and the request is sent once more with a new one. A
 401 means the API did not act on the request, so this retry is safe for
-any method. A source's own failure is retried only when it may pass, on
+any method. The SDK's own sources are told which token was refused, so of
+several requests refused together the first renews it and the others use
+the new one. Exchanges of one source run one after the other, since a
+refresh token works once and a second use of it ends the sign-in. A source's own failure is retried only when it may pass, on
 the network or at an issuer that is down; a credential the issuer refuses
 fails the call at once.
 

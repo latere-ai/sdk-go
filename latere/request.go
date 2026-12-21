@@ -304,7 +304,7 @@ func (c *Config) send(ctx context.Context, r *Request) (*http.Response, error) {
 	resetDone := false
 	for attempt := 0; ; attempt++ {
 		actx, done := c.attemptContext(ctx, r)
-		resp, err := c.attempt(actx, r, target, body)
+		resp, bearer, err := c.attempt(actx, r, target, body)
 		if err != nil {
 			done()
 			if ctx.Err() != nil {
@@ -334,8 +334,7 @@ func (c *Config) send(ctx context.Context, r *Request) (*http.Response, error) {
 		// sent the key itself has no token to renew.
 		_, sentKey := c.key(r)
 		if resp.StatusCode == http.StatusUnauthorized && !resetDone && !sentKey && r.SignedURL == "" && !r.Anonymous {
-			if rs, ok := c.tokens.(Resetter); ok {
-				rs.Reset()
+			if c.renew(bearer) {
 				resetDone = true
 				attempt--
 				continue
@@ -466,13 +465,13 @@ func (c *Config) key(r *Request) (string, bool) {
 	return kh.platformKey(), true
 }
 
-// attempt sends r once.
-func (c *Config) attempt(ctx context.Context, r *Request, target string, body []byte) (*http.Response, error) {
+// attempt sends r once. The string it returns is the credential it sent.
+func (c *Config) attempt(ctx context.Context, r *Request, target string, body []byte) (*http.Response, string, error) {
 	bearer, sentKey := c.key(r)
 	if !sentKey && r.SignedURL == "" && !r.Anonymous && !c.noCredentials {
 		token, err := c.tokens.Token(ctx)
 		if err != nil {
-			return nil, &TokenError{Err: err}
+			return nil, "", &TokenError{Err: err}
 		}
 		bearer = token.Value
 	}
@@ -487,7 +486,7 @@ func (c *Config) attempt(ctx context.Context, r *Request, target string, body []
 	if err != nil {
 		// Sending the request again would build it the same way.
 		c.redactError(r, err)
-		return nil, &permanentError{err}
+		return nil, "", &permanentError{err}
 	}
 	if r.Content != nil {
 		// A section reader is not one of the readers a request takes its
@@ -548,7 +547,7 @@ func (c *Config) attempt(ctx context.Context, r *Request, target string, body []
 	if c.hooks.AfterResponse != nil {
 		c.hooks.AfterResponse(req, resp, err, time.Since(start))
 	}
-	return resp, err
+	return resp, bearer, err
 }
 
 // A permanentError is a failure that sending the request again would meet

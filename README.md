@@ -1318,8 +1318,9 @@ until it completes and a completed one is gone.
 
 A 401 is retried once with a fresh token when the token source can get one:
 keys, `latere.NewActorTokens` and `signin`'s sources can, and a source of
-your own can by implementing `latere.Resetter`. A credential the issuer
-refuses, such as a revoked key, is not retried.
+your own can by implementing `latere.Resetter`. Calls refused together
+share one new token. A credential the issuer refuses, such as a revoked
+key, is not retried.
 
 ## Configuration
 

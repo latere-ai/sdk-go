@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"latere.ai/x/sdk-go/latere"
 )
 
 // fakeIssuer is an OpenID Connect provider with the endpoints signin uses.
@@ -314,6 +316,85 @@ func TestRefreshAndTokenSource(t *testing.T) {
 	fresh := c.TokenSource(&Token{AccessToken: "still_good", Expiry: time.Now().Add(time.Hour)}, nil)
 	if tok, err := fresh.Token(t.Context()); err != nil || tok.Value != "still_good" {
 		t.Errorf("a fresh token: %+v, %v", tok, err)
+	}
+}
+
+// TestConcurrentRefusalsPresentEachRefreshTokenOnce answers eight calls 401
+// together. The service ends the whole sign-in when a refresh token comes a
+// second time, so each may be presented once.
+func TestConcurrentRefusalsPresentEachRefreshTokenOnce(t *testing.T) {
+	var mu sync.Mutex
+	presented := map[string]int{}
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"authorization_endpoint": srv.URL + "/a", "token_endpoint": srv.URL + "/token"})
+	})
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		rt := r.FormValue("refresh_token")
+		presented[rt]++
+		again, n := presented[rt] > 1, len(presented)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		if again {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "spent")
+			return
+		}
+		writeJSON(w, map[string]any{"access_token": fmt.Sprintf("access_%d", n), "refresh_token": fmt.Sprintf("refresh_%d", n), "expires_in": 3600})
+	})
+	var refusals atomic.Int32
+	together := make(chan struct{})
+	mux.HandleFunc("GET /v1/thing", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer access_0" {
+			if refusals.Add(1) == 8 {
+				close(together)
+			}
+			<-together
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writeJSON(w, map[string]any{})
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+	c := &Config{ClientID: "my-app", Issuer: srv.URL}
+	src := c.TokenSource(&Token{AccessToken: "access_0", RefreshToken: "refresh_0", Expiry: time.Now().Add(time.Hour)}, nil)
+	api, err := latere.NewConfig(latere.WithBaseURL(srv.URL), latere.WithTokenSource(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := api.Do(t.Context(), &latere.Request{Method: http.MethodGet, Path: "/v1/thing"}, nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	for rt, n := range presented {
+		if n != 1 {
+			t.Errorf("%s was presented %d times, want 1", rt, n)
+		}
+	}
+}
+
+// TestExpiryIsWallTime holds the expiry without its monotonic reading, which
+// stands still while a laptop sleeps.
+func TestExpiryIsWallTime(t *testing.T) {
+	c := newIssuer(t).config()
+	tok, err := c.Refresh(t.Context(), "refresh_0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := c.TokenSource(&Token{AccessToken: "access_0", Expiry: time.Now().Add(time.Hour)}, nil).(*refresher).current
+	for name, at := range map[string]time.Time{"a refreshed token": tok.Expiry, "a token handed to TokenSource": held.Expiry} {
+		if at != at.Round(0) {
+			t.Errorf("the expiry of %s has a monotonic reading: %v", name, at)
+		}
 	}
 }
 

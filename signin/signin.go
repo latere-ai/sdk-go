@@ -336,7 +336,9 @@ func (c *Config) token(ctx context.Context, form url.Values) (*Token, error) {
 	}
 	t := &Token{AccessToken: a.AccessToken, RefreshToken: a.RefreshToken, IDToken: a.IDToken}
 	if a.ExpiresIn > 0 {
-		t.Expiry = start.Add(time.Duration(a.ExpiresIn) * time.Second)
+		// Without its monotonic reading the expiry is compared by the wall
+		// clock; the monotonic one stands still while a laptop sleeps.
+		t.Expiry = start.Add(time.Duration(a.ExpiresIn) * time.Second).Round(0)
 	}
 	return t, nil
 }
@@ -404,6 +406,7 @@ func (c *Config) TokenSource(tok *Token, save func(context.Context, *Token) erro
 	r := &refresher{cfg: c, save: save}
 	if tok != nil {
 		r.current = *tok
+		r.current.Expiry = tok.Expiry.Round(0)
 	}
 	r.reuse = latere.ReuseToken(latere.TokenSourceFunc(r.next), refreshEarly)
 	return r
@@ -417,6 +420,8 @@ type refresher struct {
 	cfg   *Config
 	save  func(context.Context, *Token) error
 	reuse *latere.ReuseTokenSource
+
+	refreshing sync.Mutex // held across a refresh and its save
 
 	mu      sync.Mutex
 	current Token
@@ -436,8 +441,12 @@ func (r *refresher) Reset() {
 }
 
 // next returns the held access token while it is fresh, and otherwise
-// refreshes it. The ReuseTokenSource around it calls it once at a time.
+// refreshes it. One refresh runs at a time, and the held token is read after
+// the one before has ended: the service ends the whole sign-in when a
+// refresh token is presented twice.
 func (r *refresher) next(ctx context.Context) (latere.Token, error) {
+	r.refreshing.Lock()
+	defer r.refreshing.Unlock()
 	r.mu.Lock()
 	cur, stale := r.current, r.stale
 	r.mu.Unlock()

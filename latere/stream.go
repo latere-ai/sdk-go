@@ -34,13 +34,14 @@ type Frame struct {
 // waits between attempts with the configured backoff, and gives up with an
 // error after the configured number of retries in a row on which the
 // server sent nothing of an event stream, and at once when an answer is not
-// one (its Content-Type is not text/event-stream). A connection that delivered a frame, or only a
-// comment such as a keepalive, was being served: a server that closes a
-// quiet stream when the token it was opened with expires is followed for
-// as long as it keeps answering.
+// one (its Content-Type is not text/event-stream). A connection that
+// delivered a frame, or only a comment such as a keepalive, was being
+// served: a server that closes a quiet stream when the token it was opened
+// with expires is followed for as long as it keeps answering.
 //
-// The iteration ends after the frame done reports, when the loop stops,
-// when ctx ends, or with an error. A frame longer than sse.MaxLine ends it
+// The iteration ends after the frame done reports, when the server answers
+// 204, which says that the stream is over, when the loop stops, when ctx
+// ends, or with an error. A frame longer than sse.MaxLine ends it
 // with an error matching bufio.ErrTooLong, since reconnecting would read
 // the same frame again. Each yielded frame's Data is the caller's to keep.
 // done may be nil for a stream that ends only with ctx.
@@ -57,6 +58,12 @@ func (c *Config) Stream(ctx context.Context, r *Request, done func(Frame) bool) 
 			resp, err := c.Open(ctx, &req)
 			if err != nil {
 				yield(Frame{}, err)
+				return
+			}
+			if resp.StatusCode == http.StatusNoContent {
+				// The server has no more to send, and says so to stop a
+				// client from connecting again.
+				closeStream(resp)
 				return
 			}
 			if mt, _, perr := mime.ParseMediaType(resp.Header.Get("Content-Type")); perr != nil || mt != "text/event-stream" {

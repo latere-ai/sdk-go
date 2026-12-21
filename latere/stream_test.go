@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -427,6 +428,38 @@ func TestStreamResumesFromTheIDOfAnEventWithNoData(t *testing.T) {
 	}
 	if strings.Join(resumes, ",") != ",2" {
 		t.Errorf("connections resumed after %q, want the empty event's id", resumes)
+	}
+}
+
+// A 204 says that the stream is over, on the first connection and on one
+// that resumes: the loop ends with no error, and nothing connects again.
+func TestStreamEndsOnA204(t *testing.T) {
+	for name, frames := range map[string][]string{"at once": nil, "after a drop": {"1", "2"}} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.Header.Get("Last-Event-ID") == "2" || frames == nil {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, id := range frames {
+				fmt.Fprintf(w, "id: %s\ndata: {}\n\n", id)
+			}
+		}))
+		c, _ := testConfig(t, srv)
+		var got []string
+		for f, err := range c.Stream(t.Context(), &Request{Method: http.MethodGet, Path: "/v1/stream"}, nil) {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				break
+			}
+			got = append(got, f.ID)
+		}
+		srv.Close()
+		if want := min(len(frames), 1) + 1; int(calls.Load()) != want || !slices.Equal(got, frames) {
+			t.Errorf("%s: frames %v over %d connections, want %v over %d", name, got, calls.Load(), frames, want)
+		}
 	}
 }
 

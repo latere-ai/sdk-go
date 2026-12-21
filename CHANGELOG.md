@@ -134,6 +134,10 @@ minor version may break code, and every such change is marked **Breaking**.
   and with it every later epoch. `Group.Commit` and `PublicGroup.Process`
   check that a key package is valid now; `Group.Process` checks how long it
   is valid, against `MaxLifetime`, and not the clock.
+- **`latere.Config.Stream` ends without an error when the server answers
+  204**, which says that a stream is over, and does not connect again. So
+  `agents.StreamEvents` of a session that has ended, resumed after its last
+  event, yields nothing and ends.
 - **`latere.Items` ends with an error when the server repeats a cursor it
   already gave**, where a cycle of cursors listed forever.
 - **`WithBaseURL`, `LATERE_BASE_URL` and `WithIssuer` refuse an address

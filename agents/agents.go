@@ -983,7 +983,8 @@ const (
 
 // StreamEvents returns an iterator over a session's log from
 // params.FromSeq that waits for each new event, and ends after the event
-// that ends the session. When the connection drops it reconnects and
+// that ends the session, or at once when the session has ended and holds no
+// event from there on. When the connection drops it reconnects and
 // resumes after the last event it yielded, so no event is lost or repeated.
 // Stop the loop, or end ctx, to stop following; either releases the
 // connection at once.

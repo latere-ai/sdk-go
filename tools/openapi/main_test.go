@@ -101,6 +101,35 @@ func TestRunIsIdempotent(t *testing.T) {
 	}
 }
 
+// The vendored documents are as the command writes them, so the weekly check
+// of them against the published ones fails for a change of a document and
+// not for one of the command's own output.
+func TestTheVendoredDocumentsAreAsTheCommandWritesThem(t *testing.T) {
+	const vendored = "../../openapi"
+	local := map[string]string{}
+	for name := range documents {
+		// JSON is YAML, so the command reads its own output.
+		local[name] = filepath.Join(vendored, name+".json")
+	}
+	dir := t.TempDir()
+	if err := run(dir, local); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range local {
+		have, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(filepath.Join(dir, name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(have, want) {
+			t.Errorf("openapi/%s.json is not as the command writes it; run make openapi", name)
+		}
+	}
+}
+
 func TestRunReadsLocalFilesInPlaceOfTheNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/agents" {

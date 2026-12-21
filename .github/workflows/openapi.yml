@@ -2,7 +2,9 @@ name: API documents
 
 # Once a week, fetch the API's OpenAPI documents and fail when they differ
 # from the vendored copies, so a maintainer refreshes them with
-# `make openapi` and lets the tests show which models to change.
+# `make openapi` and lets the tests show which models to change. The hashes
+# in sources.json are of the YAML as it was fetched, which can change while
+# the document it holds does not, so they are left out of the comparison.
 
 on:
   schedule:
@@ -23,4 +25,4 @@ jobs:
           cache-dependency-path: tools/go.sum
       - run: make openapi
       - name: The vendored documents are current
-        run: git diff --exit-code -- openapi/
+        run: git diff --exit-code -- openapi/ ':!openapi/sources.json'

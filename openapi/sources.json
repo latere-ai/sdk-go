@@ -21,7 +21,7 @@
   },
   "messaging": {
     "url": "https://platform.latere.ai/docs/messaging/openapi.yaml",
-    "sha256": "4f454db2ba67cd2ba5daff260ce28bc5c824616686b02139e726306c5786ca09"
+    "sha256": "1ae61d598f2aff11f640c507bae966ac3e3f4c953961556f4219ce3b273fb0b7"
   },
   "oversight": {
     "url": "https://platform.latere.ai/docs/oversight/openapi.yaml",

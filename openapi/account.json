@@ -1291,7 +1291,7 @@
             "type": "array"
           },
           "name": {
-            "description": "The routed name a session's model is given for the level, `tier/\u003cid\u003e`. `tier/\u003cid\u003e/\u003cmodel\u003e` chooses one of the level's `models`.",
+            "description": "The routed name a session's model is given for the level, `tier/<id>`. `tier/<id>/<model>` chooses one of the level's `models`.",
             "example": "tier/quick",
             "type": "string"
           },
@@ -1303,7 +1303,7 @@
             "type": "integer"
           },
           "reason": {
-            "description": "Present when the level is not available: the refusal a message would get. `zero_retention` when Zero data retention is on for the caller in the token's context and no model of the level is served by an endpoint that keeps nothing; `model_tier_\u003cid\u003e_unavailable` when the level can run no model for the caller in the context now; `rate_limited` when only free models could run it and the free turns are used for now, by the caller today or by everyone this minute or today; and `budget_exhausted` when the wallet of the caller's context has spent past its credit, which closes every level until credit is added.",
+            "description": "Present when the level is not available: the refusal a message would get. `zero_retention` when Zero data retention is on for the caller in the token's context and no model of the level is served by an endpoint that keeps nothing; `model_tier_<id>_unavailable` when the level can run no model for the caller in the context now; `rate_limited` when only free models could run it and the free turns are used for now, by the caller today or by everyone this minute or today; and `budget_exhausted` when the wallet of the caller's context has spent past its credit, which closes every level until credit is added.",
             "example": "model_tier_thorough_unavailable",
             "type": "string"
           },
@@ -1360,7 +1360,7 @@
         "type": "object"
       },
       "EffortModel": {
-        "description": "One model a level lists for the caller, which the routed name `tier/\u003cid\u003e/\u003cname\u003e` chooses.",
+        "description": "One model a level lists for the caller, which the routed name `tier/<id>/<name>` chooses.",
         "properties": {
           "available": {
             "description": "Whether a message on the level with this model chosen would run now.",
@@ -2708,7 +2708,7 @@
             "type": "string"
           },
           "created_by": {
-            "description": "The person who created it, as `\u003cissuer\u003e|\u003csubject\u003e`.",
+            "description": "The person who created it, as `<issuer>|<subject>`.",
             "type": "string"
           },
           "id": {
@@ -2833,7 +2833,7 @@
             "type": "string"
           },
           "name": {
-            "description": "The folder's name at the top of a space: its path is `files/\u003cname\u003e`.",
+            "description": "The folder's name at the top of a space: its path is `files/<name>`.",
             "example": "conversations",
             "type": "string"
           },
@@ -4044,7 +4044,7 @@
         "operationId": "readModelDataTerms",
         "parameters": [
           {
-            "description": "A model's name, `\u003cvendor\u003e/\u003cmodel\u003e`. Repeat the parameter for each model, at most 20.",
+            "description": "A model's name, `<vendor>/<model>`. Repeat the parameter for each model, at most 20.",
             "example": "vendor/model-a",
             "explode": true,
             "in": "query",
@@ -4362,7 +4362,7 @@
     },
     "/v1/account/effort": {
       "get": {
-        "description": "The three Effort levels, least effort first, as the caller would be answered on each now. A level is asked for by its routed name wherever a session's model is named: an agent's `spec.model.name`, or the `model.name` of a session's model change. `available` says whether a message sent on the level now would be routed for the caller; when it would not, `reason` is the refusal that message would get. `next` says what the next turn on an available level costs: nothing while the level runs a free model, and credit from the wallet of the caller's context otherwise. In a person's own context Quick runs its free models first and, when none can answer, its cheapest model with a price, charged to the caller's wallet like any other level, so its `next.charge` there is `none` while a free model would run and `credit` otherwise; that model is among its `models`. `models` lists the models the level may run for the caller, in its order of preference; a session runs one of them alone when its model is given the routed name `tier/\u003cid\u003e/\u003cmodel\u003e`, for example `tier/thorough/deepseek/deepseek-v4-flash`, which keeps the level's reasoning and free turns and is refused `model_tier_model_not_in_level` for a model the level does not list for the caller. The name a person reads for a model is the one `GET /v1/account/data/models` declares. `auto` is present while the installation offers Auto, the routed name `tier/auto`, which picks Quick or Thorough for each message that starts a turn. With `reads` `shape` it picks by length: Quick for a message under 600 characters with no file and no link after a turn that ran no tool, Thorough otherwise. With `reads` `message` it picks by what the message asks, and by length wherever that cannot be read in time. A message with a file or an image, any message after one in the same session, and a message after a turn that ran a tool run at least at Thorough. With `reads` `message`, so does a message that names a service the person connected, such as Gmail or GitHub, and a message that reads or acts on a connected service counts as Thorough work whether or not it names it. Auto never runs Sustained by itself: with `asks` holding `sustained`, a message that looks like a long task and says its client can ask (`askable: true` on the message) is refused `auto_asks_before_sustained` with `limits.suggest`, `tier/sustained`, and `limits.ask`, a token; the client runs it on Sustained by changing the session's model to `tier/sustained` and sending it again, or on Auto, at Thorough, by sending it again with `answers` set to the token. Any other such message runs at Thorough; a session moves down from Thorough only once it has been quiet for a few minutes, and a level that cannot run for the sender is passed over for the other. Each answer on Auto records the level it ran at: the session's model carries it as `route`, in the session and in `session.model_changed`. `tier/auto/\u003cmodel\u003e` is refused `model_tier_unknown`, since Auto names no model. The answer is computed for each call, counts no turn and posts no credit. Two calls a moment apart may differ. Members are only ever added to a level.",
+        "description": "The three Effort levels, least effort first, as the caller would be answered on each now. A level is asked for by its routed name wherever a session's model is named: an agent's `spec.model.name`, or the `model.name` of a session's model change. `available` says whether a message sent on the level now would be routed for the caller; when it would not, `reason` is the refusal that message would get. `next` says what the next turn on an available level costs: nothing while the level runs a free model, and credit from the wallet of the caller's context otherwise. In a person's own context Quick runs its free models first and, when none can answer, its cheapest model with a price, charged to the caller's wallet like any other level, so its `next.charge` there is `none` while a free model would run and `credit` otherwise; that model is among its `models`. `models` lists the models the level may run for the caller, in its order of preference; a session runs one of them alone when its model is given the routed name `tier/<id>/<model>`, for example `tier/thorough/deepseek/deepseek-v4-flash`, which keeps the level's reasoning and free turns and is refused `model_tier_model_not_in_level` for a model the level does not list for the caller. The name a person reads for a model is the one `GET /v1/account/data/models` declares. `auto` is present while the installation offers Auto, the routed name `tier/auto`, which picks Quick or Thorough for each message that starts a turn. With `reads` `shape` it picks by length: Quick for a message under 600 characters with no file and no link after a turn that ran no tool, Thorough otherwise. With `reads` `message` it picks by what the message asks, and by length wherever that cannot be read in time. A message with a file or an image, any message after one in the same session, and a message after a turn that ran a tool run at least at Thorough. With `reads` `message`, so does a message that names a service the person connected, such as Gmail or GitHub, and a message that reads or acts on a connected service counts as Thorough work whether or not it names it. Auto never runs Sustained by itself: with `asks` holding `sustained`, a message that looks like a long task and says its client can ask (`askable: true` on the message) is refused `auto_asks_before_sustained` with `limits.suggest`, `tier/sustained`, and `limits.ask`, a token; the client runs it on Sustained by changing the session's model to `tier/sustained` and sending it again, or on Auto, at Thorough, by sending it again with `answers` set to the token. Any other such message runs at Thorough; a session moves down from Thorough only once it has been quiet for a few minutes, and a level that cannot run for the sender is passed over for the other. Each answer on Auto records the level it ran at: the session's model carries it as `route`, in the session and in `session.model_changed`. `tier/auto/<model>` is refused `model_tier_unknown`, since Auto names no model. The answer is computed for each call, counts no turn and posts no credit. Two calls a moment apart may differ. Members are only ever added to a level.",
         "operationId": "listEffortLevels",
         "responses": {
           "200": {
@@ -4731,7 +4731,7 @@
     },
     "/v1/account/memory/export": {
       "get": {
-        "description": "A zip of every memory as Markdown files: `latere-memory/you/` and `latere-memory/projects/\u003cproject name\u003e-\u003cproject id\u003e/`, each with its `MEMORY.md` list and one file per memory, as Latere keeps them. A zip that stops before its end did not finish; ask again.",
+        "description": "A zip of every memory as Markdown files: `latere-memory/you/` and `latere-memory/projects/<project name>-<project id>/`, each with its `MEMORY.md` list and one file per memory, as Latere keeps them. A zip that stops before its end did not finish; ask again.",
         "operationId": "exportMemory",
         "responses": {
           "200": {
@@ -7677,7 +7677,7 @@
     },
     "/v1/account/storage/reserved": {
       "get": {
-        "description": "The folders the platform keeps at the top of every space of Storage, in the order a client shows them. Each is the folder `files/\u003cname\u003e` of a space, with `name` compared without regard to the case of its letters. Anyone who reads the space opens, downloads and shares what is inside one, and nobody renames, writes or deletes there: Storage refuses such a change with `403` and the reason `reserved_folder` in the detail of its answer. `children` says what a folder directly inside is named after: `session` for a conversation's id, `project` for a project's, and `scope` for memory, whose folders are `you` and `projects`. `readers` says who reads inside one of those: `space` for everyone who reads the rest of the space, and `session` for the people who read that conversation, its starter and the owners and admins of the organization it runs in. A member of an organization who is neither is never listed a `session` folder by Storage, so a client shows them the conversations they read and opens each folder by its own path. `versions` and `trash` say whether a file inside keeps earlier versions and whether a delete inside can be undone. The answer names no space and no person and is the same for every caller. Any token for the audience reads it, a key narrowed to Storage included.",
+        "description": "The folders the platform keeps at the top of every space of Storage, in the order a client shows them. Each is the folder `files/<name>` of a space, with `name` compared without regard to the case of its letters. Anyone who reads the space opens, downloads and shares what is inside one, and nobody renames, writes or deletes there: Storage refuses such a change with `403` and the reason `reserved_folder` in the detail of its answer. `children` says what a folder directly inside is named after: `session` for a conversation's id, `project` for a project's, and `scope` for memory, whose folders are `you` and `projects`. `readers` says who reads inside one of those: `space` for everyone who reads the rest of the space, and `session` for the people who read that conversation, its starter and the owners and admins of the organization it runs in. A member of an organization who is neither is never listed a `session` folder by Storage, so a client shows them the conversations they read and opens each folder by its own path. `versions` and `trash` say whether a file inside keeps earlier versions and whether a delete inside can be undone. The answer names no space and no person and is the same for every caller. Any token for the audience reads it, a key narrowed to Storage included.",
         "operationId": "readReservedFolders",
         "responses": {
           "200": {

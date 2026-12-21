@@ -404,7 +404,7 @@
             "type": "string"
           },
           "owner": {
-            "description": "Whose it is: the person, as `https://auth.latere.ai|\u003csubject\u003e`, or, for a member's connection in an organization, that member in that organization.",
+            "description": "Whose it is: the person, as `https://auth.latere.ai|<subject>`, or, for a member's connection in an organization, that member in that organization.",
             "type": "string"
           },
           "reason": {
@@ -1164,7 +1164,7 @@
         ]
       },
       "patch": {
-        "description": "Gives the connection a new name, unique among the owner's: a DNS\nlabel of lowercase letters, digits and hyphens, at most 40\ncharacters. An agent's session knows a connection by its name: it\nis the name the agent is told, and `\u003cNAME\u003e_API_URL` in the session's\nmachine. A session takes a name that starts with a letter and has at\nmost 32 characters, so a rename to any other name is refused with\n403 `forbidden` and `details.reason` `name_unusable`, and the\nconnection keeps its name.\n",
+        "description": "Gives the connection a new name, unique among the owner's: a DNS\nlabel of lowercase letters, digits and hyphens, at most 40\ncharacters. An agent's session knows a connection by its name: it\nis the name the agent is told, and `<NAME>_API_URL` in the session's\nmachine. A session takes a name that starts with a letter and has at\nmost 32 characters, so a rename to any other name is refused with\n403 `forbidden` and `details.reason` `name_unusable`, and the\nconnection keeps its name.\n",
         "operationId": "renameConnection",
         "parameters": [
           {

@@ -2086,7 +2086,7 @@
         ]
       },
       "post": {
-        "description": "Adds key packages of the calling device to its pool. Each is made for the conversation profile, in the cipher suite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, with the device's credential `user:\u003cperson\u003e/device:\u003cdevice\u003e` and the signature key of its record. A claim hands out each one-time key package once; the last-resort key package is handed out when no one-time one is left, and kept. A new last resort replaces the earlier one. Authorized as `key_package.publish`.",
+        "description": "Adds key packages of the calling device to its pool. Each is made for the conversation profile, in the cipher suite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, with the device's credential `user:<person>/device:<device>` and the signature key of its record. A claim hands out each one-time key package once; the last-resort key package is handed out when no one-time one is left, and kept. A new last resort replaces the earlier one. Authorized as `key_package.publish`.",
         "operationId": "publishKeyPackages",
         "parameters": [
           {

@@ -7,6 +7,8 @@ minor version may break code, and every such change is marked **Breaking**.
 
 ## Unreleased
 
+## v0.34.0 - 2026-12-22
+
 ### Added
 
 - **`latere.Request.SecretPath` keeps a credential in a path out of

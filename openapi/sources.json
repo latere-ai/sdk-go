@@ -5,11 +5,11 @@
   },
   "agents": {
     "url": "https://platform.latere.ai/docs/agents/openapi.yaml",
-    "sha256": "7bd17e4fbf26c727d9159193be7e0f53e05e8f65eb3b9efac5c1367c44791a4d"
+    "sha256": "50be18270553f4db3b42364cc6a69821773d48b0fe0213eeac7cbfb32ca94917"
   },
   "apps": {
     "url": "https://platform.latere.ai/docs/apps/openapi.yaml",
-    "sha256": "29fdb7b58314ce1cca4d42271bbb70c6321d0143b08f309072720a97665e7f5c"
+    "sha256": "d86b56ea73644e71287763489279ebea763eb92439d65e9818bc30193f1c9a9e"
   },
   "connections": {
     "url": "https://platform.latere.ai/docs/connections/openapi.yaml",
@@ -17,7 +17,7 @@
   },
   "evals": {
     "url": "https://platform.latere.ai/docs/evals/openapi.yaml",
-    "sha256": "4349f3e245b5843fcad5aeb2cd0c3bee2901a35d69ba889a7db6588acaac8027"
+    "sha256": "56933e20e2e4423858237c860d7da2771cee19cfb350c384f23f97d6f6608402"
   },
   "messaging": {
     "url": "https://platform.latere.ai/docs/messaging/openapi.yaml",
@@ -25,10 +25,10 @@
   },
   "oversight": {
     "url": "https://platform.latere.ai/docs/oversight/openapi.yaml",
-    "sha256": "7d5e8fef4305c012b829db9a8ae259fbf27016c77485b47f3823b8e129c3d439"
+    "sha256": "08788e1fa9c2e75833b39e9fadd1d7e3e039c0b18fad81f316db5fea2f0b8b92"
   },
   "storage": {
     "url": "https://platform.latere.ai/docs/storage/openapi.yaml",
-    "sha256": "e56869ec159c5ea46477ca54a2c7e00e6d2c331acb7ed81c989252685495afb9"
+    "sha256": "a40d0d69f5f486dfd76873204b191ab924749fa1b71d71dce7d21b74be904298"
   }
 }

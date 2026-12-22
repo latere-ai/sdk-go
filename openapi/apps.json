@@ -1001,6 +1001,7 @@
                 "description": "The row of `x-insula-errors` this refusal is. Branch on it; the sentence may change.",
                 "enum": [
                   "access_pass_invalid",
+                  "app_changed",
                   "app_deleting",
                   "app_not_found",
                   "audience_mismatch",
@@ -3687,6 +3688,113 @@
         ]
       }
     },
+    "/v1/apps/admin/workspaces": {
+      "delete": {
+        "description": "Deletes every published app of one person or one organization, for\nthe platform to call when it closes an account or deletes an\norganization, so the content is gone within the time the data\nprocessing agreement promises. The query names the owner with\nexactly one of `org`, an organization's id as a lowercase UUID, and\n`subject`, a person's subject.\n\nEach app that is not already being deleted is deleted the way its\nowner's delete does it, and the call answers 200 once their deletion\nhas started: the apps stop serving at once, and their files and\nrepositories are removed by the deletion that follows. The call also\ndeletes what that deletion does not reach: the apps' gallery\nlistings, the owner addresses recorded for them, their visit counts,\ntheir variables and the sealed copy of them in each deploy, and the\ngate sessions of their passwords. For a person it deletes their own\ngate sessions too. The workspace's row and the slug holds are deleted\nby the daily retention once the apps' rows have expired.\n\nThe route asks `workspace.purge` of the owner before it looks the\nworkspace up, and the platform allows it to its administrator and its\nown service only.\n\nIt is idempotent. An owner with no workspace, and a second call,\nanswer 200 with every count at zero. `apps` counts the apps whose\ndeletion this call started.\n\nRefusals:\n\n- `invalid_request` (400): the query is wrong; `details.field` names the parameter and `details.reason` is `required`, `exclusive`, `malformed`, `repeated` or `unknown`.\n- `forbidden` (403): the authorizer denied `workspace.purge`. `details.action` names the action, and `details.reason` the authorizer's reason when it gave one.\n- `authorizer_unavailable` (503): the authorizer gave no answer, and nothing was deleted. Call again.",
+        "operationId": "purgeWorkspace",
+        "parameters": [
+          {
+            "description": "An organization's id, a lowercase UUID. Exactly one of `org` and `subject`.",
+            "in": "query",
+            "name": "org",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A person's subject. Exactly one of `org` and `subject`.",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "counts": {
+                    "apps": 3,
+                    "gate_sessions": 2,
+                    "listings": 1,
+                    "owner_contacts": 3,
+                    "snapshots": 12,
+                    "variables": 7,
+                    "visit_days": 41
+                  },
+                  "found": true
+                },
+                "schema": {
+                  "properties": {
+                    "counts": {
+                      "properties": {
+                        "apps": {
+                          "type": "integer"
+                        },
+                        "gate_sessions": {
+                          "type": "integer"
+                        },
+                        "listings": {
+                          "type": "integer"
+                        },
+                        "owner_contacts": {
+                          "type": "integer"
+                        },
+                        "snapshots": {
+                          "type": "integer"
+                        },
+                        "variables": {
+                          "type": "integer"
+                        },
+                        "visit_days": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "apps",
+                        "listings",
+                        "owner_contacts",
+                        "visit_days",
+                        "variables",
+                        "snapshots",
+                        "gate_sessions"
+                      ],
+                      "type": "object"
+                    },
+                    "found": {
+                      "description": "Whether the owner has a workspace.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "found",
+                    "counts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "What the call started and deleted."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Purge a workspace",
+        "tags": [
+          "review"
+        ],
+        "x-insula-actions": [
+          "workspace.purge"
+        ]
+      }
+    },
     "/v1/apps/admin/{id}/pause": {
       "post": {
         "description": "The platform's pause of an app, in one action, with or without a\nreport: the site shows the paused page at once, its owner cannot\nresume it, and the owner gets the statement of reasons. A pause of\nan app the platform paused already changes nothing. It asks\n`admin.access`.\n\nRefusals:\n\n- `invalid_request` (400): a field is wrong; `details.field` names it.\n- `forbidden` (403): the caller is not the platform admin.\n- `app_not_found` (404): no app has the id or slug.\n- `app_deleting` (409): the app is being deleted.",
@@ -3941,7 +4049,7 @@
         ]
       },
       "patch": {
-        "description": "Changes any of the app's display name, slug, visibility, state and settings,\nand answers the app as changed.\n\nThe body names at least one of them. The authorizer is asked once, with the\nkeys the body changes.\n\n`slug` renames the app: every address of the app moves to the new slug, the\nrepository's `push_url` changes with it while `clone_url` stays, and the old\nslug is held for this account for seven days. A new slug passes the same\nrules as a slug given to a create.\n\n`visibility` `public` is written as `unlisted` unless the app is public\nalready: an app becomes `public` when its listing in the gallery is\napproved, and only then. `unlisted` opens the app to anyone who has its\naddress, and `private` to its owner, an organization's members and the\npeople it is shared with.\n\n`state` takes `paused` to unpublish an active app and `active` to publish\nit again. While it is unpublished, every address of the app answers 404\n`unpublished`, a push builds nothing, and nothing else is deleted:\npublishing again serves the same release at once. An app the platform\npaused stays paused.\n\n`settings` is merged into the stored settings key by key.\n\nThe email address of the token's person becomes where the app's\nnotices are sent: a gallery listing's decision, and a pause or a\ntakedown. It is read from the token, never from the body, and is in\nno answer.\n\nRefusals:\n\n- `invalid_request` (400): the body is an empty object. `details.reason` is `empty`.\n- `invalid_request` (400): `name` is empty, `visibility` is outside the three, or `state` is outside the two. `details.field` names the field.\n- `setting_invalid` (400): a setting is refused. `details.key` names it, and `details.reason` is one of `type`, `range`, `unknown` or `platform_owned`.\n- `setting_unsupported` (400): the body names `allowed_emails`, which the platform no longer takes here. `details.key` names it, and `details.reason` is `access_list_at_platform`: the people who may open a private app are kept by the platform's sharing.\n- `invalid_slug` (400): the new slug breaks a rule. `details.reason` names the rule, `uuid` for a slug in the form of an app's id.\n- `slug_reserved` (409): the new slug is reserved. `details.slug` names it.\n- `slug_taken` (409): the new slug is in use or held for another account. `details.slug` names it.\n- `slug_held` (409): the repository's name is still held. `details.reason` is `repository_name_held`.\n- `repository_name_taken` (409): the account already has a repository named like the new slug, in which case nothing changes.\n- `app_deleting` (409): the app is being deleted.\n- `paused_by_platform` (403): `state` is `active` and the platform paused the app. `details.paused_by` names who paused it.\n- `repository_unavailable` (503): the repository could not be renamed, in which case nothing changes.\n- `forbidden` (403): the authorizer denied `app.settings`. `details.action` names the action, and `details.reason` the authorizer's reason when it gave one.\n- `app_not_found` (404): the slug or id names no app of the account, or the authorizer denied and the caller may not read the app either. `details.slug` names the slug or the id the path gave.\n- 400 as plain text, not the envelope: the body is not one JSON object, or carries a field outside the five.",
+        "description": "Changes any of the app's display name, slug, visibility, state and settings,\nand answers the app as changed.\n\nThe body names at least one of them. The authorizer is asked once, with the\nkeys the body changes.\n\n`slug` renames the app: every address of the app moves to the new slug, the\nrepository's `push_url` changes with it while `clone_url` stays, and the old\nslug is held for this account for seven days. A new slug passes the same\nrules as a slug given to a create.\n\n`visibility` `public` is written as `unlisted` unless the app is public\nalready: an app becomes `public` when its listing in the gallery is\napproved, and only then. `unlisted` opens the app to anyone who has its\naddress, and `private` to its owner, an organization's members and the\npeople it is shared with.\n\n`state` takes `paused` to unpublish an active app and `active` to publish\nit again. While it is unpublished, every address of the app answers 404\n`unpublished`, a push builds nothing, and nothing else is deleted:\npublishing again serves the same release at once. An app the platform\npaused stays paused.\n\n`settings` is merged into the stored settings key by key.\n\nThe email address of the token's person becomes where the app's\nnotices are sent: a gallery listing's decision, and a pause or a\ntakedown. It is read from the token, never from the body, and is in\nno answer.\n\nRefusals:\n\n- `invalid_request` (400): the body is an empty object. `details.reason` is `empty`.\n- `invalid_request` (400): `name` is empty, `visibility` is outside the three, or `state` is outside the two. `details.field` names the field.\n- `setting_invalid` (400): a setting is refused. `details.key` names it, and `details.reason` is one of `type`, `range`, `unknown` or `platform_owned`.\n- `setting_unsupported` (400): the body names `allowed_emails`, which the platform no longer takes here. `details.key` names it, and `details.reason` is `access_list_at_platform`: the people who may open a private app are kept by the platform's sharing.\n- `invalid_slug` (400): the new slug breaks a rule. `details.reason` names the rule, `uuid` for a slug in the form of an app's id.\n- `slug_reserved` (409): the new slug is reserved. `details.slug` names it.\n- `slug_taken` (409): the new slug is in use or held for another account. `details.slug` names it.\n- `slug_held` (409): the repository's name is still held. `details.reason` is `repository_name_held`.\n- `repository_name_taken` (409): the account already has a repository named like the new slug, in which case nothing changes.\n- `app_deleting` (409): the app is being deleted.\n- `app_changed` (409): the app's slug or visibility changed while this request ran, so nothing is written. `details.slug` and `details.visibility` say what it is now.\n- `paused_by_platform` (403): `state` is `active` and the platform paused the app. `details.paused_by` names who paused it.\n- `repository_unavailable` (503): the repository could not be renamed, in which case nothing changes.\n- `forbidden` (403): the authorizer denied `app.settings`. `details.action` names the action, and `details.reason` the authorizer's reason when it gave one.\n- `app_not_found` (404): the slug or id names no app of the account, or the authorizer denied and the caller may not read the app either. `details.slug` names the slug or the id the path gave.\n- 400 as plain text, not the envelope: the body is not one JSON object, or carries a field outside the five.",
         "operationId": "updateApp",
         "parameters": [
           {
@@ -5255,6 +5363,11 @@
       "code": "access_pass_invalid",
       "message": "This sign-in link is not valid for this app.",
       "status": 400
+    },
+    {
+      "code": "app_changed",
+      "message": "This app changed since it was opened.",
+      "status": 409
     },
     {
       "code": "app_deleting",

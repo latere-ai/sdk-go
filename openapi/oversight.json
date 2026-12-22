@@ -193,6 +193,16 @@
         },
         "description": "409 no_decision: This action has no recorded decision. Record the decision, then send the answer."
       },
+      "quota_exceeded": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "403 quota_exceeded: This organization has the maximum number of persons. Forget a person who does not need records, then send the request again."
+      },
       "rate_limited": {
         "content": {
           "application/json": {
@@ -314,6 +324,7 @@
             "items": {
               "$ref": "#/components/schemas/Signal"
             },
+            "maxItems": 64,
             "type": "array"
           },
           "subject": {
@@ -687,7 +698,7 @@
         "type": "object"
       },
       "Certify": {
-        "description": "The claim a reliability report tests, a false-allow rate below alpha at confidence 1 - delta.",
+        "description": "The claim a reliability report tests, a false-allow rate below alpha at confidence 1 - delta. A claim that needs more than 1000000000 clean audits is invalid_profile.",
         "properties": {
           "alpha": {
             "exclusiveMinimum": 0,
@@ -878,6 +889,7 @@
               ],
               "type": "string"
             },
+            "maxItems": 64,
             "type": "array"
           },
           "kind": {
@@ -2222,7 +2234,7 @@
     }
   },
   "info": {
-    "description": "Limen serves the decision point that lets an automated action run or not: an agent's tool call, a network request, a push, a payment. It predicts, for the person on whose behalf the action runs, the probability that they would approve it and suggests a verdict from the costs their organization states; it keeps a ledger of what each decision point decided, with the probability that a person saw the action, and of the person's answers; and it reports how often any source of decisions allows what the person would deny. The decision point decides and draws reviews itself; Limen never applies a verdict. Every record is keyed by the organization, the subject, and the decision point's own id for the action. The server serves these routes under /v1; a platform may mount them under a prefix of its own. Every route asks the installation's authorizer for the action named in x-limen-action, about a resource of the kind and with the fields named in x-limen-resource, before it acts. Request and response bodies are JSON (the replay upload is newline-delimited JSON); a receiver ignores fields it does not know, so a newer client can talk to an older server, and validates the fields it knows strictly. Where several error codes share a status on one route, the response lists them in x-limen-codes.",
+    "description": "Limen serves the decision point that lets an automated action run or not: an agent's tool call, a network request, a push, a payment. It predicts, for the person on whose behalf the action runs, the probability that they would approve it and suggests a verdict from the costs their organization states; it keeps a ledger of what each decision point decided, with the probability that a person saw the action, and of the person's answers; and it reports how often any source of decisions allows what the person would deny. The decision point decides and draws reviews itself; Limen never applies a verdict. Every record is keyed by the organization, the subject, and the decision point's own id for the action. The server serves these routes under /v1; a platform may mount them under a prefix of its own. Every route asks the installation's authorizer for the action named in x-limen-action, about a resource of the kind and with the fields named in x-limen-resource, before it acts. Request and response bodies are JSON (the replay upload is newline-delimited JSON); a receiver ignores fields it does not know, so a newer client can talk to an older server, and validates the fields it knows strictly. Where several error codes share a status on one route, the response lists them in x-limen-codes. Every string a client sends is at most 256 bytes, except an action's input, which only the body limit bounds; a longer one is refused with the invalid code of the route and the path of the field. An organization keeps at most 10000 people; a request that would add one more is refused with quota_exceeded, and people already in the organization are served.",
     "license": {
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"
@@ -2469,7 +2481,18 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/forbidden"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "403 forbidden or quota_exceeded: the caller lacks permission for the request, or the request would add a person to an organization that already has the most people Limen keeps for one organization.",
+            "x-limen-codes": [
+              "forbidden",
+              "quota_exceeded"
+            ]
           },
           "409": {
             "content": {
@@ -2676,7 +2699,18 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/forbidden"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "403 forbidden or quota_exceeded: the caller lacks permission for the request, or the request would add a person to an organization that already has the most people Limen keeps for one organization.",
+            "x-limen-codes": [
+              "forbidden",
+              "quota_exceeded"
+            ]
           },
           "409": {
             "$ref": "#/components/responses/action_conflict"
@@ -2909,7 +2943,18 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/forbidden"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "403 forbidden or quota_exceeded: the caller lacks permission for the request, or the request would add a person to an organization that already has the most people Limen keeps for one organization.",
+            "x-limen-codes": [
+              "forbidden",
+              "quota_exceeded"
+            ]
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"
@@ -3027,7 +3072,7 @@
     },
     "/v1/replays": {
       "post": {
-        "description": "Predict recorded actions in time order, each before its own answer is learned, and report what Limen would have suggested. Without keep, the replay learns in a scratch model and keeps nothing; with keep=true, the records are learned into the live models and the ledger, as if they had arrived as decisions and answers. At most 100000 records per replay.",
+        "description": "Predict recorded actions in time order, each before its own answer is learned, and report what Limen would have suggested. Without keep, the replay learns in a scratch model and keeps nothing; with keep=true, the records are learned into the live models and the ledger, as if they had arrived as decisions and answers. A record the ledger holds already, with the same decision and answer, is not added again; one it holds otherwise fails the replay with action_conflict or already_decided before a record is kept. At most 100000 records per replay.",
         "operationId": "replay",
         "parameters": [
           {
@@ -3067,7 +3112,32 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/forbidden"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "403 forbidden or quota_exceeded: the caller lacks permission for the request, or the request would add a person to an organization that already has the most people Limen keeps for one organization.",
+            "x-limen-codes": [
+              "forbidden",
+              "quota_exceeded"
+            ]
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "409 already_decided or action_conflict: with keep, the ledger holds another decision or answer for the action of a record, or another action under its key.",
+            "x-limen-codes": [
+              "already_decided",
+              "action_conflict"
+            ]
           },
           "413": {
             "$ref": "#/components/responses/body_too_large"

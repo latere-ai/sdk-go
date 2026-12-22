@@ -209,7 +209,7 @@
             }
           }
         },
-        "description": "422 too_many_objects: The folder holds more objects than one copy accepts."
+        "description": "422 too_many_objects: The folder holds more objects than one copy or move accepts."
       },
       "too_many_parts": {
         "content": {
@@ -388,6 +388,63 @@
           }
         ],
         "summary": "List space usage"
+      }
+    },
+    "/v1/storage/admin/spaces/{owner}": {
+      "delete": {
+        "description": "Delete everything one space holds. Asks the authorizer for space.delete before it acts.",
+        "operationId": "deleteV1AdminSpacesByOwner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "authorizer_unavailable: The permission service is unavailable; retry shortly."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete a space"
       }
     },
     "/v1/storage/admin/spaces/{owner}/restore": {
@@ -607,7 +664,7 @@
         "summary": "Delete file or folder"
       },
       "get": {
-        "description": "Read one object, its subtree with ?list=1, which carries the space's usage at the plane root, or its versions with ?versions=1. Asks the authorizer for file.read before it acts.",
+        "description": "Read one object, its subtree with ?list=1, which carries the space's usage at the plane root, or its versions with ?versions=1. A listing takes ?q= to keep the files whose name contains that text, ignoring case, and ?recent=1 to answer the newest files first in one page; neither carries prefixes or the usage. Asks the authorizer for file.read before it acts.",
         "operationId": "getV1FilesByOwnerByPath",
         "parameters": [
           {
@@ -735,7 +792,7 @@
         "summary": "Get file headers"
       },
       "post": {
-        "description": "Move the object with move_to, copy it with copy_to, copy a folder with copy_to and recursive, or bring a version forward with restore_version. Asks the authorizer for file.write before it acts.",
+        "description": "Move the object with move_to, move a folder with move_to and recursive, copy it with copy_to, copy a folder with copy_to and recursive, or bring a version forward with restore_version. Asks the authorizer for file.write before it acts.",
         "operationId": "postV1FilesByOwnerByPath",
         "parameters": [
           {
@@ -1106,7 +1163,7 @@
     },
     "/v1/storage/shares/links/{token}": {
       "get": {
-        "description": "A listing of the subtree a link token names. Carries no bearer token: the token in the URL is the whole of the authorization.",
+        "description": "A listing of the subtree a link token names. Answered as a download: `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`. Carries no bearer token: the token in the URL is the whole of the authorization.",
         "operationId": "getV1SharesLinksByToken",
         "parameters": [
           {
@@ -1140,7 +1197,7 @@
     },
     "/v1/storage/shares/links/{token}/files/{path}": {
       "get": {
-        "description": "One object under the subtree a link token names. Carries no bearer token: the token in the URL is the whole of the authorization.",
+        "description": "One object under the subtree a link token names. Answered as a download: `Content-Disposition: attachment` under the file's name, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; a redirect above the inline size asks the bucket for the same disposition. Carries no bearer token: the token in the URL is the whole of the authorization.",
         "operationId": "getV1SharesLinksByTokenFilesByPath",
         "parameters": [
           {
@@ -1183,7 +1240,7 @@
     },
     "/v1/storage/shares/links/{token}/meta": {
       "get": {
-        "description": "What a link token names, before anything is fetched. Carries no bearer token: the token in the URL is the whole of the authorization.",
+        "description": "What a link token names, before anything is fetched. Answered as a download: `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`. Carries no bearer token: the token in the URL is the whole of the authorization.",
         "operationId": "getV1SharesLinksByTokenMeta",
         "parameters": [
           {
